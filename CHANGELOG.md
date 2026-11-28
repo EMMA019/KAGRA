@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- kagra-shared CI: Zen Maru subset includes 土 / 楽 / 邪, and the Forest
-  Obby roster test only requires declared walker slots when the bodies
-  are mounted.
+- kagra-shared CI: Zen Maru subset includes 土 / 楽 / 邪; Forest Obby
+  only requires declared walker slots when the bodies are mounted; the
+  alpha vs additive point test samples the whole frame with FXAA off.
 
 - **Diamond Days: talks on event squares, faces on the year's turn.** An event square can be a talk: a player (anyone, a pitcher, a third-year or a first-year) says something and the coach answers with one of two choices, each with its own effect on him or on the club (`choices` and `who` in the happenings JSON; five original talks ship). The talk shows his face big over a speech box. Graduation and new members are two cards with the players' faces.
 
