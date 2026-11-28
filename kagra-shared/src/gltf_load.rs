@@ -903,7 +903,7 @@ fn static_mesh_from_doc(doc: &GltfFile, blobs: &[Vec<u8>]) -> Result<MeshData, S
     if parts.len() == 1 {
         let (pm, col) = parts.pop().unwrap();
         // A compressed base color cannot be rebaked into a 1×1 tint strip.
-        if pm.albedo_ktx.is_some() {
+        if !pm.albedo_ktx.is_empty() {
             return Ok(pm);
         }
         // A factor-only material has ORM and a tint, and no baseColor texture.
@@ -914,16 +914,75 @@ fn static_mesh_from_doc(doc: &GltfFile, blobs: &[Vec<u8>]) -> Result<MeshData, S
         return Ok(pm);
     }
     let any_tex = parts.iter().any(|(m, _)| m.albedo.is_some());
-    if !any_tex {
+    let any_ktx = parts.iter().any(|(m, _)| !m.albedo_ktx.is_empty());
+    if !any_tex && !any_ktx {
         return Ok(merge_colored_parts(parts));
     }
     Ok(merge_textured_parts(parts))
+}
+
+/// The variant set every part agrees on, if any: all parts carry
+/// a non-empty set and all sets are equal.
+fn shared_ktx_variants(parts: &[(MeshData, [u8; 4])]) -> Option<crate::ktx_image::KtxVariants> {
+    let first = &parts.first()?.0.albedo_ktx;
+    if first.is_empty() {
+        return None;
+    }
+    parts
+        .iter()
+        .all(|(m, _)| &m.albedo_ktx == first)
+        .then(|| first.clone())
+}
+
+/// Merge parts geometrically, keeping the first part's texture and
+/// surface inputs: vertices and indices concatenate, UVs are NOT
+/// remapped. Only sound when every part samples the same texture
+/// set (or, for KTX2-only parts, the same variant set) — callers
+/// check that before routing here.
+fn merge_geometry_parts(parts: Vec<(MeshData, [u8; 4])>) -> MeshData {
+    let surface = part_surface(&parts);
+    let borrowed = parts.iter().find_map(|(m, _)| {
+        m.orm
+            .as_ref()
+            .map(|img| (img.width, img.height, img.rgba.clone()))
+    });
+    let any_rough = parts.iter().any(|(m, _)| m.orm_rough);
+    let any_metal = parts.iter().any(|(m, _)| m.orm_metal);
+    let mut iter = parts.into_iter();
+    let mut out = iter.next().unwrap().0;
+    for (pm, _) in iter {
+        let base = out.vertices.len() as u32;
+        out.vertices.extend(pm.vertices);
+        out.indices.extend(pm.indices.into_iter().map(|i| base + i));
+    }
+    if out.orm.is_none() {
+        if let Some((width, height, rgba)) = borrowed {
+            out.orm = Some(AlbedoRgba {
+                width,
+                height,
+                rgba,
+            });
+            out.orm_rough = any_rough;
+            out.orm_metal = any_metal;
+        }
+    }
+    stamp_surface(&mut out, surface);
+    out
 }
 
 fn merge_textured_parts(parts: Vec<(MeshData, [u8; 4])>) -> MeshData {
     let surface = part_surface(&parts);
     let first_tex = parts.iter().find_map(|(m, _)| m.albedo.as_ref());
     let Some(first_tex) = first_tex else {
+        // No RGBA albedo anywhere. When every part carries the SAME
+        // KTX2 variant set the parts still merge geometrically —
+        // UVs untouched, variants ride along — instead of collapsing
+        // into the tint strip, which would throw the compressed
+        // textures away. (The common converted-model shape: several
+        // primitives sharing one texture set.)
+        if shared_ktx_variants(&parts).is_some() {
+            return merge_geometry_parts(parts);
+        }
         return merge_colored_parts(parts);
     };
     let same_ptr = parts.iter().all(|(m, _)| {
@@ -931,33 +990,26 @@ fn merge_textured_parts(parts: Vec<(MeshData, [u8; 4])>) -> MeshData {
             .as_ref()
             .is_some_and(|a| Arc::ptr_eq(&a.rgba, &first_tex.rgba))
     });
-    if same_ptr {
-        let borrowed = parts.iter().find_map(|(m, _)| {
-            m.orm
-                .as_ref()
-                .map(|img| (img.width, img.height, img.rgba.clone()))
-        });
-        let any_rough = parts.iter().any(|(m, _)| m.orm_rough);
-        let any_metal = parts.iter().any(|(m, _)| m.orm_metal);
-        let mut iter = parts.into_iter();
-        let mut out = iter.next().unwrap().0;
-        for (pm, _) in iter {
-            let base = out.vertices.len() as u32;
-            out.vertices.extend(pm.vertices);
-            out.indices.extend(pm.indices.into_iter().map(|i| base + i));
-        }
-        if out.orm.is_none() {
-            if let Some((width, height, rgba)) = borrowed {
-                out.orm = Some(AlbedoRgba {
-                    width,
-                    height,
-                    rgba,
-                });
-                out.orm_rough = any_rough;
-                out.orm_metal = any_metal;
-            }
-        }
-        stamp_surface(&mut out, surface);
+    // The fast path keeps the first part's textures wholesale, so it is
+    // only sound when every part also shares the first part's normal
+    // map (or none has one). Mixed normal maps fall through to the
+    // tiling path, which atlases them per part like albedo and ORM.
+    let first_nrm = &parts[0].0.normal;
+    let same_nrm = parts.iter().all(|(m, _)| match (&m.normal, first_nrm) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(&a.rgba, &b.rgba),
+        _ => false,
+    });
+    if same_ptr && same_nrm {
+        // All parts sample one shared albedo image, so the first
+        // non-empty variant set — encodings of that same image —
+        // is the merged mesh's set, whichever part declared it.
+        let ktx = parts
+            .iter()
+            .find_map(|(m, _)| (!m.albedo_ktx.is_empty()).then(|| m.albedo_ktx.clone()))
+            .unwrap_or_default();
+        let mut out = merge_geometry_parts(parts);
+        out.albedo_ktx = ktx;
         return out;
     }
     let any_orm = parts.iter().any(|(m, _)| m.orm.is_some());
@@ -971,6 +1023,22 @@ fn merge_textured_parts(parts: Vec<(MeshData, [u8; 4])>) -> MeshData {
         for chunk in px.as_chunks_mut::<4>().0 {
             chunk[0] = 255;
             chunk[1] = 255;
+            chunk[3] = 255;
+        }
+        px
+    } else {
+        Vec::new()
+    };
+    // Normal maps atlas alongside albedo/ORM in the same tile layout
+    // (the remapped UVs below address all three). Parts without a
+    // normal map get the flat tangent-space normal (128, 128, 255).
+    let any_nrm = parts.iter().any(|(m, _)| m.normal.is_some());
+    let mut nrm_atlas = if any_nrm {
+        let mut px = vec![0u8; (atlas_w * tile_h * 4) as usize];
+        for chunk in px.as_chunks_mut::<4>().0 {
+            chunk[0] = 128;
+            chunk[1] = 128;
+            chunk[2] = 255;
             chunk[3] = 255;
         }
         px
@@ -1016,6 +1084,21 @@ fn merge_textured_parts(parts: Vec<(MeshData, [u8; 4])>) -> MeshData {
                 }
             }
         }
+        if any_nrm {
+            if let Some(nrm) = &pm.normal {
+                for y in 0..tile_h {
+                    let sy = (y * nrm.height / tile_h).min(nrm.height.saturating_sub(1));
+                    for x in 0..tile_w {
+                        let sx = (x * nrm.width / tile_w).min(nrm.width.saturating_sub(1));
+                        let si = ((sy * nrm.width + sx) * 4) as usize;
+                        let di = ((y * atlas_w + (x_off + x)) * 4) as usize;
+                        if si + 4 <= nrm.rgba.len() && di + 4 <= nrm_atlas.len() {
+                            nrm_atlas[di..di + 4].copy_from_slice(&nrm.rgba[si..si + 4]);
+                        }
+                    }
+                }
+            }
+        }
         let inv_n = 1.0 / (count as f32);
         let u_base = (idx as f32) * inv_n;
         for v in &mut pm.vertices {
@@ -1027,6 +1110,13 @@ fn merge_textured_parts(parts: Vec<(MeshData, [u8; 4])>) -> MeshData {
         out.vertices.extend(pm.vertices);
         out.indices.extend(pm.indices.into_iter().map(|i| base + i));
     }
+    // The tiling path rebuilt the UVs against this fresh RGBA
+    // atlas, so the parts' KTX2 variants — encodings of the
+    // pre-atlas images — no longer correspond to anything and are
+    // deliberately NOT carried over (`out` started as a default
+    // mesh, whose variant set is empty). A converter that wants
+    // variants on a multi-texture model must atlas first, then
+    // encode the atlas.
     out.albedo = Some(AlbedoRgba {
         width: atlas_w,
         height: tile_h,
@@ -1040,6 +1130,13 @@ fn merge_textured_parts(parts: Vec<(MeshData, [u8; 4])>) -> MeshData {
         });
         out.orm_rough = true;
         out.orm_metal = true;
+    }
+    if any_nrm {
+        out.normal = Some(AlbedoRgba {
+            width: atlas_w,
+            height: tile_h,
+            rgba: Arc::from(nrm_atlas),
+        });
     }
     stamp_surface(&mut out, surface);
     out
@@ -1073,14 +1170,19 @@ fn merge_colored_parts(parts: Vec<(MeshData, [u8; 4])>) -> MeshData {
     let surface = part_surface(&parts);
     let n = parts.len().max(1) as u32;
     let any_orm = parts.iter().any(|(m, _)| m.orm.is_some());
+    let any_nrm = parts.iter().any(|(m, _)| m.normal.is_some());
     let mut rgba = Vec::with_capacity((n as usize) * 4);
     let mut orm_px = Vec::new();
+    let mut nrm_px = Vec::new();
     let mut out = MeshData::default();
     for (idx, (mut pm, col)) in parts.into_iter().enumerate() {
         rgba.extend_from_slice(&col);
         if any_orm {
             let (g, b) = orm_center(&pm);
             orm_px.extend_from_slice(&[255, g, b, 255]);
+        }
+        if any_nrm {
+            nrm_px.extend_from_slice(&normal_center(&pm));
         }
         let u = (idx as f32 + 0.5) / (n as f32);
         for v in &mut pm.vertices {
@@ -1104,6 +1206,13 @@ fn merge_colored_parts(parts: Vec<(MeshData, [u8; 4])>) -> MeshData {
         out.orm_rough = true;
         out.orm_metal = true;
     }
+    if any_nrm {
+        out.normal = Some(AlbedoRgba {
+            width: n,
+            height: 1,
+            rgba: Arc::from(nrm_px),
+        });
+    }
     stamp_surface(&mut out, surface);
     out
 }
@@ -1117,6 +1226,10 @@ struct PartSurface {
     emissive_map: Option<AlbedoRgba>,
     clearcoat: f32,
     clearcoat_roughness: f32,
+    /// First part's `normalTexture.scale`, carried across a merge the
+    /// same way the other surface scalars are (the normal IMAGE is
+    /// atlased per part by the merge itself, not carried here).
+    normal_scale: Option<f32>,
 }
 
 fn part_surface(parts: &[(MeshData, [u8; 4])]) -> PartSurface {
@@ -1141,6 +1254,7 @@ fn part_surface(parts: &[(MeshData, [u8; 4])]) -> PartSurface {
     let (clearcoat, clearcoat_roughness) = coat
         .map(|(m, _)| (m.clearcoat, m.clearcoat_roughness))
         .unwrap_or((0.0, 0.0));
+    let normal_scale = parts.iter().find_map(|(m, _)| m.normal_scale);
     PartSurface {
         alpha_cut,
         double_sided,
@@ -1150,6 +1264,7 @@ fn part_surface(parts: &[(MeshData, [u8; 4])]) -> PartSurface {
         emissive_map,
         clearcoat,
         clearcoat_roughness,
+        normal_scale,
     }
 }
 
@@ -1172,6 +1287,27 @@ fn stamp_surface(out: &mut MeshData, surface: PartSurface) {
         out.clearcoat = surface.clearcoat;
         out.clearcoat_roughness = surface.clearcoat_roughness;
     }
+    if out.normal_scale.is_none() {
+        out.normal_scale = surface.normal_scale;
+    }
+}
+
+/// Centre texel of a part's normal map, for the coloured merge's
+/// 1-texel-per-part strip (the same treatment `orm_center` gives
+/// ORM). Parts without a normal map contribute the flat normal.
+fn normal_center(mesh: &MeshData) -> [u8; 4] {
+    let Some(img) = &mesh.normal else {
+        return [128, 128, 255, 255];
+    };
+    let x = (img.width / 2).min(img.width.saturating_sub(1));
+    let y = (img.height / 2).min(img.height.saturating_sub(1));
+    let i = ((y * img.width + x) * 4) as usize;
+    [
+        img.rgba.get(i).copied().unwrap_or(128),
+        img.rgba.get(i + 1).copied().unwrap_or(128),
+        img.rgba.get(i + 2).copied().unwrap_or(255),
+        255,
+    ]
 }
 
 fn orm_center(mesh: &MeshData) -> (u8, u8) {
@@ -1299,6 +1435,9 @@ fn static_mesh_from_prim(
         orm_metal: has_orm,
         emissive_map,
         alpha_cut,
+        // glTF loads never opt in: MASK foliage in shipped titles
+        // keeps its historical solid shadow until a kit opts in.
+        shadow_alpha: false,
         double_sided,
         sampler,
         emissive,
@@ -2676,29 +2815,72 @@ fn scale_unorm(byte: u8, factor: f32) -> u8 {
     (((byte as f32 / 255.0) * factor).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
-/// Identity `baseColorFactor` plus a KTX2 image. A non-identity factor
-/// stays on the RGBA path, because block data cannot be multiplied in place.
+/// The material's `extras.kagra_ktx2` object, when present: the
+/// converter's declaration of compressed variants (and, optionally,
+/// a raster fallback) for the base-colour texture. See
+/// `tools/ktx2_variants.py`.
+fn ktx2_extras(doc: &GltfFile, prim: &Primitive) -> Option<serde_json::Value> {
+    let mi = prim.material?;
+    let mat = doc.materials.get(mi)?;
+    mat.pointer("/extras/kagra_ktx2").cloned()
+}
+
+/// Collect the KTX2 variants of a primitive's base colour.
+///
+/// Two layouts are honoured:
+/// - **direct**: the base-colour image itself is KTX2 (the original
+///   spike/lab form — one encoding, chosen by whoever wrote it);
+/// - **declared**: the base colour stays a raster image and the
+///   material's `extras.kagra_ktx2.variants` lists further image
+///   indices holding compressed encodings of it (the converter's
+///   dual-encode form).
+///
+/// A non-identity `baseColorFactor` disables variants entirely:
+/// block data cannot be multiplied in place, so tinted materials
+/// stay on the RGBA path by design.
 fn load_base_color_ktx(
     doc: &GltfFile,
     blobs: &[Vec<u8>],
     prim: &Primitive,
-) -> Option<crate::ktx_image::KtxImage> {
+) -> crate::ktx_image::KtxVariants {
+    let mut variants = crate::ktx_image::KtxVariants::default();
     let factor = base_color_factor(doc, prim);
     let identity = (factor[0] - 1.0).abs() < 1e-4
         && (factor[1] - 1.0).abs() < 1e-4
         && (factor[2] - 1.0).abs() < 1e-4
         && (factor[3] - 1.0).abs() < 1e-4;
     if !identity {
-        return None;
+        return variants;
     }
-    let tex = base_color_tex_index(doc, prim)?;
-    let src = doc.textures.get(tex)?.source?;
-    let img = doc.images.get(src)?;
-    let bytes = image_bytes(doc, blobs, img).ok()?;
-    if !crate::ktx_image::is_ktx2(&bytes) {
-        return None;
+    let collect = |image_index: usize, variants: &mut crate::ktx_image::KtxVariants| {
+        let Some(img) = doc.images.get(image_index) else {
+            return;
+        };
+        let Ok(bytes) = image_bytes(doc, blobs, img) else {
+            return;
+        };
+        if !crate::ktx_image::is_ktx2(&bytes) {
+            return;
+        }
+        if let Ok(parsed) = crate::ktx_image::parse_ktx2(&bytes) {
+            variants.push(parsed);
+        }
+    };
+    if let Some(tex) = base_color_tex_index(doc, prim) {
+        if let Some(src) = doc.textures.get(tex).and_then(|t| t.source) {
+            collect(src, &mut variants);
+        }
     }
-    crate::ktx_image::parse_ktx2(&bytes).ok()
+    if let Some(extras) = ktx2_extras(doc, prim) {
+        if let Some(list) = extras.get("variants").and_then(|v| v.as_array()) {
+            for entry in list {
+                if let Some(idx) = entry.as_u64() {
+                    collect(idx as usize, &mut variants);
+                }
+            }
+        }
+    }
+    variants
 }
 
 fn load_base_color(doc: &GltfFile, blobs: &[Vec<u8>], prim: &Primitive) -> Option<AlbedoRgba> {
@@ -2713,6 +2895,24 @@ fn load_base_color(doc: &GltfFile, blobs: &[Vec<u8>], prim: &Primitive) -> Optio
     });
     if baked.is_some() {
         return baked;
+    }
+    // The base texture itself did not decode — a KTX2 image has no
+    // raster decode. When the material declares a raster fallback
+    // (`extras.kagra_ktx2.fallback`, an image index), decode THAT:
+    // it is the RGBA safety net that keeps a compressed-variant
+    // mesh textured on devices with no matching compression
+    // family. The factor bakes into it like any raster.
+    if let Some(extras) = ktx2_extras(doc, prim) {
+        if let Some(idx) = extras.get("fallback").and_then(|v| v.as_u64()) {
+            if let Some(img) = doc.images.get(idx as usize) {
+                if let Ok(bytes) = image_bytes(doc, blobs, img) {
+                    if let Ok(mut image) = decode_raster(&bytes) {
+                        bake_srgb_factor(&mut image, factor);
+                        return Some(image);
+                    }
+                }
+            }
+        }
     }
     let identity = (factor[0] - 1.0).abs() < 1e-4
         && (factor[1] - 1.0).abs() < 1e-4
@@ -3567,10 +3767,33 @@ mod tests {
         let json = cube_with_base_color("[1, 1, 1, 1]", &ktx2_data_uri());
         let mesh = mesh_from_gltf_json(&json, |_| Err("external".into())).expect("ktx2 mesh");
         assert!(mesh.albedo.is_none(), "ktx2 is not an RGBA albedo");
-        let ktx = mesh.albedo_ktx.expect("compressed base color");
+        assert_eq!(mesh.albedo_ktx.len(), 1, "one direct variant");
+        let ktx = &mesh.albedo_ktx.images[0];
         assert_eq!(ktx.vk_format, ktx2::Format::BC1_RGBA_SRGB_BLOCK.value());
         assert_eq!((ktx.width, ktx.height), (4, 4));
-        assert_eq!(ktx.level0.len(), 8);
+        assert_eq!(ktx.levels.len(), 1);
+        assert_eq!(ktx.levels[0].len(), 8);
+    }
+
+    /// The whole mip chain of a direct KTX2 base colour reaches the
+    /// mesh (the pre-fix parser kept level 0 only).
+    #[test]
+    fn ktx2_base_color_keeps_all_mip_levels() {
+        let bytes = crate::ktx_image::write_uncompressed_ktx2_levels(
+            ktx2::Format::BC7_SRGB_BLOCK,
+            8,
+            8,
+            &[&[1u8; 64], &[2u8; 16], &[3u8; 16]],
+        )
+        .expect("bc7 chain");
+        let json = cube_with_base_color("[1, 1, 1, 1]", &base64_encode(&bytes));
+        let mesh = mesh_from_gltf_json(&json, |_| Err("external".into())).expect("ktx2 chain");
+        assert_eq!(mesh.albedo_ktx.len(), 1);
+        let ktx = &mesh.albedo_ktx.images[0];
+        assert_eq!(ktx.levels.len(), 3, "all mip levels kept");
+        assert_eq!(ktx.levels[0].len(), 64);
+        assert_eq!(ktx.levels[1].len(), 16);
+        assert_eq!(ktx.levels[2].len(), 16);
     }
 
     /// A tint cannot multiply block bytes, so the 1×1 factor path stays.
@@ -3578,10 +3801,183 @@ mod tests {
     fn ktx2_non_identity_factor_stays_rgba() {
         let json = cube_with_base_color("[1, 0, 0, 1]", &ktx2_data_uri());
         let mesh = mesh_from_gltf_json(&json, |_| Err("external".into())).expect("tinted");
-        assert!(mesh.albedo_ktx.is_none());
+        assert!(mesh.albedo_ktx.is_empty());
         let img = mesh.albedo.expect("1x1 factor");
         assert_eq!((img.width, img.height), (1, 1));
         assert_eq!(&img.rgba[..4], &[255, 0, 0, 255]);
+    }
+
+    const TINY_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPguqPxHwAEEAIOusqDKwAAAABJRU5ErkJggg==";
+
+    fn astc_data_uri() -> String {
+        let bytes = crate::ktx_image::write_uncompressed_ktx2(
+            ktx2::Format::ASTC_4x4_SRGB_BLOCK,
+            4,
+            4,
+            &[0x33; 16],
+        )
+        .expect("astc");
+        base64_encode(&bytes)
+    }
+
+    fn bc7_data_uri() -> String {
+        let bytes = crate::ktx_image::write_uncompressed_ktx2(
+            ktx2::Format::BC7_SRGB_BLOCK,
+            4,
+            4,
+            &[0x44; 16],
+        )
+        .expect("bc7");
+        base64_encode(&bytes)
+    }
+
+    fn cube_with_extras(extras: &str, images: &str) -> String {
+        let cube = unit_cube_gltf();
+        let with = cube.replacen("\"mode\": 4", "\"mode\": 4, \"material\": 0", 1);
+        let trimmed = with.trim_end().trim_end_matches('}');
+        format!(
+            "{trimmed}, \"materials\": [{{\"pbrMetallicRoughness\": {{\"baseColorTexture\": {{\"index\": 0}}}}, \"extras\": {extras}}}], \"textures\": [{{\"source\": 0}}], \"images\": {images}}}"
+        )
+    }
+
+    /// A dual-encoded material — raster base colour plus KTX2
+    /// variants declared in material extras — surfaces its variants
+    /// on the mesh AND keeps the decoded raster as the fallback.
+    /// (Pre-fix this failed: extras were ignored entirely.)
+    #[test]
+    fn extras_variants_are_picked_up() {
+        let images = format!(
+            "[{{\"mimeType\": \"image/png\", \"uri\": \"data:image/png;base64,{TINY_PNG_B64}\"}}, {{\"mimeType\": \"image/ktx2\", \"uri\": \"data:image/ktx2;base64,{}\"}}]",
+            astc_data_uri()
+        );
+        let json = cube_with_extras("{\"kagra_ktx2\": {\"variants\": [1]}}", &images);
+        let mesh = mesh_from_gltf_json(&json, |_| Err("external".into())).expect("dual mesh");
+        assert!(mesh.albedo.is_some(), "raster fallback decodes");
+        assert_eq!(mesh.albedo_ktx.len(), 1, "extras variant collected");
+        assert_eq!(
+            mesh.albedo_ktx.images[0].family(),
+            Some(crate::ktx_image::KtxFamily::Astc)
+        );
+    }
+
+    /// The converter's full dual-encode: BC7 + ASTC variants of one
+    /// raster base colour. The set carries both families, and the
+    /// device-side pick lands on the family's own encoding.
+    #[test]
+    fn extras_dual_encode_carries_both_families() {
+        let images = format!(
+            "[{{\"mimeType\": \"image/png\", \"uri\": \"data:image/png;base64,{TINY_PNG_B64}\"}}, {{\"mimeType\": \"image/ktx2\", \"uri\": \"data:image/ktx2;base64,{}\"}}, {{\"mimeType\": \"image/ktx2\", \"uri\": \"data:image/ktx2;base64,{}\"}}]",
+            astc_data_uri(),
+            bc7_data_uri()
+        );
+        let json = cube_with_extras("{\"kagra_ktx2\": {\"variants\": [1, 2]}}", &images);
+        let mesh = mesh_from_gltf_json(&json, |_| Err("external".into())).expect("dual encode");
+        assert!(mesh.albedo.is_some(), "raster fallback stays");
+        assert_eq!(mesh.albedo_ktx.len(), 2);
+        let bc = mesh
+            .albedo_ktx
+            .pick(|f| f == crate::ktx_image::KtxFamily::Bc)
+            .expect("bc pick");
+        assert_eq!(bc.vk_format, ktx2::Format::BC7_SRGB_BLOCK.value());
+        let astc = mesh
+            .albedo_ktx
+            .pick(|f| f == crate::ktx_image::KtxFamily::Astc)
+            .expect("astc pick");
+        assert_eq!(astc.vk_format, ktx2::Format::ASTC_4x4_SRGB_BLOCK.value());
+        assert!(
+            mesh.albedo_ktx.pick(|_| false).is_none(),
+            "no family, no variant: the RGBA fallback serves"
+        );
+    }
+
+    /// A KTX2 base colour with an extras-declared raster fallback
+    /// still yields an RGBA albedo, so a device without the
+    /// compression feature never renders the mesh textureless.
+    /// (Pre-fix this failed: the loader returned None here by
+    /// construction — the structural half of defect 1.)
+    #[test]
+    fn extras_fallback_decodes_to_albedo() {
+        let images = format!(
+            "[{{\"mimeType\": \"image/ktx2\", \"uri\": \"data:image/ktx2;base64,{}\"}}, {{\"mimeType\": \"image/png\", \"uri\": \"data:image/png;base64,{TINY_PNG_B64}\"}}]",
+            astc_data_uri()
+        );
+        let json = cube_with_extras("{\"kagra_ktx2\": {\"fallback\": 1}}", &images);
+        let mesh = mesh_from_gltf_json(&json, |_| Err("external".into())).expect("fallback mesh");
+        assert_eq!(mesh.albedo_ktx.len(), 1, "ktx2 base colour kept");
+        let img = mesh
+            .albedo
+            .expect("extras-declared fallback must decode to an RGBA albedo");
+        assert_eq!((img.width, img.height), (1, 1));
+    }
+
+    /// Two primitives whose materials declare the SAME variant set
+    /// merge geometrically: the variants survive and the UVs are not
+    /// remapped into an atlas (the pre-fix merge dropped KTX2
+    /// outside the single-primitive path entirely).
+    fn two_prim_ktx2_gltf(variants_a: &str, variants_b: &str) -> String {
+        let (b64, blen, nrm_off, uv_off, idx_off) = two_prim_bin();
+        let astc = astc_data_uri();
+        let bc7 = bc7_data_uri();
+        format!(
+            r#"{{
+  "asset": {{"version": "2.0"}},
+  "buffers": [{{"byteLength": {blen}, "uri": "data:application/octet-stream;base64,{b64}"}}],
+  "bufferViews": [
+    {{"buffer": 0, "byteOffset": 0, "byteLength": {nrm_off}}},
+    {{"buffer": 0, "byteOffset": {nrm_off}, "byteLength": {uv_len}}},
+    {{"buffer": 0, "byteOffset": {uv_off}, "byteLength": 24}},
+    {{"buffer": 0, "byteOffset": {idx_off}, "byteLength": 6}}
+  ],
+  "accessors": [
+    {{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}},
+    {{"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"}},
+    {{"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2"}},
+    {{"bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR"}}
+  ],
+  "materials": [
+    {{"pbrMetallicRoughness": {{"baseColorTexture": {{"index": 0}}}}, "extras": {{"kagra_ktx2": {{"variants": {variants_a}}}}}}},
+    {{"pbrMetallicRoughness": {{"baseColorTexture": {{"index": 0}}}}, "extras": {{"kagra_ktx2": {{"variants": {variants_b}}}}}}}
+  ],
+  "textures": [{{"source": 0}}],
+  "images": [
+    {{"mimeType": "image/ktx2", "uri": "data:image/ktx2;base64,{astc}"}},
+    {{"mimeType": "image/ktx2", "uri": "data:image/ktx2;base64,{bc7}"}}
+  ],
+  "meshes": [{{"primitives": [
+    {{"attributes": {{"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}}, "indices": 3, "mode": 4, "material": 0}},
+    {{"attributes": {{"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}}, "indices": 3, "mode": 4, "material": 1}}
+  ]}}]
+}}"#,
+            uv_len = uv_off - nrm_off,
+        )
+    }
+
+    #[test]
+    fn merged_parts_inherit_shared_ktx2_variants() {
+        // Both materials: base colour = image 0 (ASTC, direct) plus
+        // the same declared variant [1] (BC7). Sets are equal.
+        let mesh = mesh_from_gltf_json(&two_prim_ktx2_gltf("[1]", "[1]"), |_| Err("x".into()))
+            .expect("two-prim ktx2");
+        assert_eq!(mesh.vertices.len(), 6, "both primitives merged");
+        assert_eq!(mesh.albedo_ktx.len(), 2, "variants survive the merge");
+        assert!(
+            mesh.vertices[3].uv[0].abs() < 1e-6,
+            "part 1 keeps its own UVs (no atlas remap), got {}",
+            mesh.vertices[3].uv[0]
+        );
+    }
+
+    #[test]
+    fn merged_parts_with_differing_variants_drop_them() {
+        // Material A declares variant [0] (ASTC), material B [1]
+        // (BC7): the sets differ, so no single variant set describes
+        // the merged mesh and the merge must not invent one.
+        let mesh = mesh_from_gltf_json(&two_prim_ktx2_gltf("[0]", "[1]"), |_| Err("x".into()))
+            .expect("two-prim differing");
+        assert!(
+            mesh.albedo_ktx.is_empty(),
+            "differing variant sets cannot merge into one"
+        );
     }
 
     #[test]
@@ -3668,6 +4064,153 @@ mod tests {
         let blend =
             mesh_from_gltf_json(&triangle_alpha("BLEND", 0.5), |_| Err("x".into())).unwrap();
         assert!(blend.alpha_cut <= -1.5);
+    }
+
+    #[test]
+    fn merged_parts_keep_their_normal_tiles() {
+        // Two primitives, distinct albedo + normal maps. The merge
+        // must atlas the normal maps in the same tile layout as the
+        // albedo (it used to drop them outright) and carry the
+        // normal scale.
+        let mesh =
+            mesh_from_gltf_json(&two_prim_pbr_gltf(), |_| Err("x".into())).expect("two-prim pbr");
+        let alb = mesh.albedo.expect("albedo atlas");
+        assert_eq!((alb.width, alb.height), (2, 1));
+        assert_eq!(&alb.rgba[0..3], &[255, 0, 0], "tile 0 albedo");
+        assert_eq!(&alb.rgba[4..7], &[0, 0, 255], "tile 1 albedo");
+        let nrm = mesh.normal.expect("merged mesh keeps a normal atlas");
+        assert_eq!((nrm.width, nrm.height), (2, 1));
+        assert_eq!(&nrm.rgba[0..3], &[200, 120, 255], "tile 0 normal");
+        assert_eq!(&nrm.rgba[4..7], &[60, 220, 255], "tile 1 normal");
+        assert_eq!(mesh.normal_scale, Some(0.5), "second part's scale");
+        assert_eq!(mesh.vertices.len(), 6);
+        assert!(mesh.vertices[0].uv[0].abs() < 1e-6, "part 0 u starts 0");
+        assert!(
+            (mesh.vertices[3].uv[0] - 0.5).abs() < 1e-6,
+            "part 1 u starts at the tile boundary, got {}",
+            mesh.vertices[3].uv[0]
+        );
+    }
+
+    #[test]
+    fn colored_merge_keeps_normal_centres() {
+        // Factor-only materials (no baseColor texture) with normal
+        // maps take the coloured merge; each part's normal centre
+        // texel must survive in the 1-texel-per-part strip.
+        let mesh = mesh_from_gltf_json(&two_prim_normal_only_gltf(), |_| Err("x".into()))
+            .expect("two-prim normal-only");
+        let nrm = mesh.normal.expect("coloured merge keeps normals");
+        assert_eq!((nrm.width, nrm.height), (2, 1));
+        assert_eq!(&nrm.rgba[0..3], &[200, 120, 255], "part 0 centre");
+        assert_eq!(&nrm.rgba[4..7], &[60, 220, 255], "part 1 centre");
+    }
+
+    /// Shared geometry blob for the two-primitive fixtures: one
+    /// triangle (POSITION / NORMAL / TEXCOORD_0 + u16 indices).
+    fn two_prim_bin() -> (String, usize, usize, usize, usize) {
+        let mut bin = Vec::new();
+        for p in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for c in p {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let nrm_off = bin.len();
+        for _ in 0..3 {
+            for c in [0.0f32, 0.0, 1.0] {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let uv_off = bin.len();
+        for uv in [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]] {
+            bin.extend_from_slice(&uv[0].to_le_bytes());
+            bin.extend_from_slice(&uv[1].to_le_bytes());
+        }
+        let idx_off = bin.len();
+        for i in [0u16, 1, 2] {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
+        (base64_encode(&bin), bin.len(), nrm_off, uv_off, idx_off)
+    }
+
+    fn two_prim_pbr_gltf() -> String {
+        let (b64, blen, nrm_off, uv_off, idx_off) = two_prim_bin();
+        // 1x1 PNGs: red / normal(200,120,255) / blue / normal(60,220,255).
+        let alb_a = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+        let nrm_a = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGM4UfH/PwAHigM/pAt6wwAAAABJRU5ErkJggg==";
+        let alb_b = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/5ncLrgAAAABJRU5ErkJggg==";
+        let nrm_b = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOwufP/PwAGhgMXFgEhQwAAAABJRU5ErkJggg==";
+        format!(
+            r#"{{
+  "asset": {{"version": "2.0"}},
+  "buffers": [{{"byteLength": {blen}, "uri": "data:application/octet-stream;base64,{b64}"}}],
+  "bufferViews": [
+    {{"buffer": 0, "byteOffset": 0, "byteLength": {nrm_off}}},
+    {{"buffer": 0, "byteOffset": {nrm_off}, "byteLength": {uv_len}}},
+    {{"buffer": 0, "byteOffset": {uv_off}, "byteLength": 24}},
+    {{"buffer": 0, "byteOffset": {idx_off}, "byteLength": 6}}
+  ],
+  "accessors": [
+    {{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}},
+    {{"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"}},
+    {{"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2"}},
+    {{"bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR"}}
+  ],
+  "materials": [
+    {{"pbrMetallicRoughness": {{"baseColorTexture": {{"index": 0}}}}, "normalTexture": {{"index": 1}}}},
+    {{"pbrMetallicRoughness": {{"baseColorTexture": {{"index": 2}}}}, "normalTexture": {{"index": 3, "scale": 0.5}}}}
+  ],
+  "textures": [{{"source": 0}}, {{"source": 1}}, {{"source": 2}}, {{"source": 3}}],
+  "images": [
+    {{"uri": "data:image/png;base64,{alb_a}"}},
+    {{"uri": "data:image/png;base64,{nrm_a}"}},
+    {{"uri": "data:image/png;base64,{alb_b}"}},
+    {{"uri": "data:image/png;base64,{nrm_b}"}}
+  ],
+  "meshes": [{{"primitives": [
+    {{"attributes": {{"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}}, "indices": 3, "mode": 4, "material": 0}},
+    {{"attributes": {{"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}}, "indices": 3, "mode": 4, "material": 1}}
+  ]}}]
+}}"#,
+            uv_len = uv_off - nrm_off,
+        )
+    }
+
+    fn two_prim_normal_only_gltf() -> String {
+        let (b64, blen, nrm_off, uv_off, idx_off) = two_prim_bin();
+        let nrm_a = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGM4UfH/PwAHigM/pAt6wwAAAABJRU5ErkJggg==";
+        let nrm_b = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOwufP/PwAGhgMXFgEhQwAAAABJRU5ErkJggg==";
+        format!(
+            r#"{{
+  "asset": {{"version": "2.0"}},
+  "buffers": [{{"byteLength": {blen}, "uri": "data:application/octet-stream;base64,{b64}"}}],
+  "bufferViews": [
+    {{"buffer": 0, "byteOffset": 0, "byteLength": {nrm_off}}},
+    {{"buffer": 0, "byteOffset": {nrm_off}, "byteLength": {uv_len}}},
+    {{"buffer": 0, "byteOffset": {uv_off}, "byteLength": 24}},
+    {{"buffer": 0, "byteOffset": {idx_off}, "byteLength": 6}}
+  ],
+  "accessors": [
+    {{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}},
+    {{"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"}},
+    {{"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2"}},
+    {{"bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR"}}
+  ],
+  "materials": [
+    {{"normalTexture": {{"index": 0}}}},
+    {{"normalTexture": {{"index": 1}}}}
+  ],
+  "textures": [{{"source": 0}}, {{"source": 1}}],
+  "images": [
+    {{"uri": "data:image/png;base64,{nrm_a}"}},
+    {{"uri": "data:image/png;base64,{nrm_b}"}}
+  ],
+  "meshes": [{{"primitives": [
+    {{"attributes": {{"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}}, "indices": 3, "mode": 4, "material": 0}},
+    {{"attributes": {{"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}}, "indices": 3, "mode": 4, "material": 1}}
+  ]}}]
+}}"#,
+            uv_len = uv_off - nrm_off,
+        )
     }
 
     fn triangle_alpha(mode: &str, cutoff: f32) -> String {

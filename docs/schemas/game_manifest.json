@@ -80,7 +80,7 @@
     },
     "page": {
       "type": "object",
-      "description": "Browser-page features the game uses (best, audio, lang, pause, fixed_step, one_button, music_sync, revive, direct, tagline, theme, blurb, default_quality, quality_words, url_params). kagra/page_spec.py."
+      "description": "Browser-page features the game uses (best, audio, lang, pause, fixed_step, one_button, music_sync, revive, direct, tagline, save, resume, theme, blurb, title, pads, default_quality, quality_words, url_params). save keeps the kit's save_json() on the device; resume (needs save) makes the title offer Continue for a run in progress; pads selects the touch pads (\"stick\" or \"none\"); title is the i18n key of the game's name on the page. kagra/page_spec.py."
     }
   }
 }

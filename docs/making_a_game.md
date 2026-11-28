@@ -1,4 +1,141 @@
-# 新しいゲームの作り方（エージェント向け手順書）
+# Making a game
+
+A new KAGRA game is a **kit** (one Rust file implementing `KitHost`) plus
+**JSON** (its world and its manifest). The browser page is shared by every
+game — you never add a per-game branch to it. This page walks through a
+minimal kit end to end; the [Japanese agent guide](#日本語エージェント向け手順書)
+below carries the full parts table and the ship checklist.
+
+## 1. Generate the kit (one command)
+
+```bash
+python scripts/new_kit.py lantern_run "Lantern Run"
+cargo fmt -p kagra-shared   # once: a longer slug can push a renamed line past the width
+cargo test -p kagra-shared --lib lantern_run::
+```
+
+You now have a playable game — the Starter template: move with the stick,
+collect stars, dodge the bouncing hazards, survive 60 seconds. The command
+writes:
+
+| File | Role |
+|---|---|
+| `kagra-shared/src/lantern_run.rs` | The kit (a renamed copy of `starter.rs`). This is the file you change |
+| `kagra-shared/src/lib.rs` | One line: `pub mod lantern_run;` |
+| `kagra-shared/src/kit_host.rs` | One line in the `KITS` registry (detect + load), above the `new_kit.py adds kits above this line` marker |
+| `kagra-shared/tests/fixtures/lantern_run_world.json` | The world the page loads — the spec's defaults, baked |
+| `games/lantern_run_minimal.json` | The manifest (title, bundled assets, page features) |
+| `examples/lantern_run_minimal.py` | A `--check` stub (world + asset files exist) |
+
+The game appears in the preview (`play.html?game=lantern_run`) and in CI's
+browser smoke with no other edit.
+
+## 2. The manifest
+
+`games/<slug>_minimal.json` — the page and the packager read only this:
+
+```json
+{
+  "title": "Starter",
+  "icon": "assets/icons/game_placeholder.png",
+  "version": "0.1.0",
+  "entry": "examples/starter_minimal.py",
+  "world": "kagra-shared/tests/fixtures/starter_world.json",
+  "bundle_assets": ["assets/models/kenney/mini-characters/character-female-a.glb"],
+  "page": {"best": true, "audio": true, "lang": true, "pause": true,
+           "fixed_step": true, "blurb": "blurb.stick"}
+}
+```
+
+- `bundle_assets`: every file the game needs at run time. If it is not
+  listed (or in the game's asset pack), it does not exist in the browser.
+- `page`: what you ask the shared page to do — best score, audio, language
+  switch, pause on tab-hide, a fixed 60 Hz step, saves (`save` keeps the
+  kit's `save_json()` on the device; `resume`, which needs `save`, makes
+  the title offer Continue for a run in progress), `pads` (the touch
+  pads: `"stick"` for a move stick only, `"none"` for none), `title`
+  (the i18n key of the game's name on the page, else the manifest
+  title), and more. Validated by `kagra/page_spec.py`; unknown keys are
+  errors.
+- Optional: `platform` (ad declarations) and `meta` (currency, earn
+  formula, unlock catalog) — see [docs/PARTS.md](PARTS.md) and
+  `docs/meta_core.md`.
+
+## 3. Change only the `GAME:` parts
+
+Inside the kit, everything you are meant to touch is marked `GAME:`:
+
+| Place | What it is |
+|---|---|
+| `<Slug>Spec` | The tunables. Every field has a default, unknown keys are an error, `validate()` range-checks. The world's `game` section deserializes into this |
+| `step_sim` | The rules: one fixed step. End with `core.stats.alive = false` (a loss) or `finish(true)` (a win) |
+| `build_doc` | The 3D look: floor, models, camera, lights. A missing model falls back to a primitive. Every model the game may ever show is declared here once (`game_core::declare_models`) so the GPU set never changes mid-run |
+| `hud` | The in-play HUD. The page draws the title and result cards |
+| `state_value` | The state the page reads (`phase`, `score`, `best`, `death`, `result` are required) |
+
+When you change spec defaults, re-bake the world fixture:
+
+```bash
+KAGRA_BAKE=1 cargo test -p kagra-shared --lib <slug>::
+```
+
+## 4. Compose shared parts instead of writing systems
+
+The kit template already stands on `game_core` (the fixed-step driver,
+run/lives/missions/result via `Core`). For anything more — a floating
+stick, a platformer body, JSON enemies, a swarm spawner, dialogue, items
+and shops, damage numbers, particles, stage progress — pick the part from
+[docs/PARTS.md](PARTS.md) and declare it. The Japanese guide below has the
+full per-part table with exact entry points.
+
+## 5. Save / persistence
+
+A kit that keeps progress implements `KitHost::save_json()` (return the
+JSON to keep, or `None`). Declare `"save": true` in the manifest's `page`
+block and the page stores it per game on the device and hands it back in
+the world as `save` on the next load. Stage unlocks and records have a
+ready-made part: `game_core::progress`. Rules:
+
+- New fields in a save struct are always `#[serde(default)]` — a parse
+  failure silently restarts the player's game from zero.
+- The kit owns the shape; the shell owns the storage (localStorage on
+  web, a file on native).
+
+## 6. Constraints a new game must respect
+
+- **Font subset.** The wasm build embeds subset fonts. A Japanese
+  character outside the subset does not render at all. After adding
+  Japanese text, run `python tools/subset_fonts.py`; the Rust font tests
+  name any glyph still missing.
+- **Preview census.** The staged preview site must stay under **500
+  files / 80 MB** (a pytest gate). A content-heavy game ships its files
+  as one asset pack (`scripts/make_asset_pack.py`) instead of loose
+  files — see [docs/PUBLISHING.md](PUBLISHING.md).
+- **Textures.** The renderer caps a texture side at 8192 px, and a
+  model's texture is laid out once **per primitive** — merge
+  multi-primitive models into one primitive before shipping, or a wide
+  atlas overflows the cap and the frame renders black.
+- **First occurrence.** Anything that can appear mid-run (a boss, a
+  companion, an effect atlas) must be declared and resident before the
+  run starts (`declare_models` / `declare_walkers`); a first appearance
+  mid-run stalls play on a phone.
+- **Assets.** What you commit is CC0 or original (no Quaternius),
+  recorded in `assets/LEDGER.json`; fonts are OFL. Some builds also use
+  commercially licensed packs that never enter the repo (see the ledger
+  section of [docs/PARTS.md](PARTS.md)). `python3 tools/asset_ledger.py
+  check` must say 0 errors.
+
+## 7. Ship checklist
+
+The short version (the full list is in the Japanese guide, §6): fmt +
+clippy (with and without `render`) + `cargo test -p kagra-shared` green;
+the related pytest green; `node scripts/browser_smoke.mjs dist/preview
+<slug>` starts the game; title → play → result → again loops; and a human
+has played it on a phone — a headless pass is not a phone pass.
+
+---
+
+## 日本語：エージェント向け手順書
 
 KAGRA はスマホのブラウザで遊ぶ小さな 3D ゲームを量産するためのエンジン。
 新しいゲームは **キット**（`KitHost` を実装した Rust の 1 ファイル）＋ **JSON**（ワールドとマニフェスト）。
@@ -8,6 +145,7 @@ KAGRA はスマホのブラウザで遊ぶ小さな 3D ゲームを量産する�
 
 ```bash
 python scripts/new_kit.py lantern_run "Lantern Run"
+cargo fmt -p kagra-shared   # 生成直後に 1 回（長いスラッグで改名行が幅を超えることがある）
 cargo test -p kagra-shared --lib lantern_run::
 ```
 
@@ -101,7 +239,7 @@ KAGRA_BAKE=1 cargo test -p kagra-shared --lib <slug>::
 "page": {"best": true, "lang": true, "pause": true, "fixed_step": true, "blurb": "blurb.stick"}
 ```
 
-`audio`、`title`（ページに出すゲーム名の i18n キー。言語ごとの名前）、`save`（`KitHost::save_json` の進み具合を端末に保存）、`resume`（`save` が途中の一周のゲーム向け: タイトルが「つづきから」になり、確認してから消す「はじめから」が出る）、`one_button`、`music_sync`、`revive`、`direct`、`tagline`、`theme`、
+`audio`、`title`（ページに出すゲーム名の i18n キー。言語ごとの名前）、`save`（`KitHost::save_json` の進み具合を端末に保存）、`resume`（`save` が途中の一周のゲーム向け: タイトルが「つづきから」になり、確認してから消す「はじめから」が出る）、`pads`（タッチパッドの選択: `"stick"`＝移動スティックのみ、`"none"`＝なし）、`one_button`、`music_sync`、`revive`、`direct`、`tagline`、`theme`、
 `default_quality`、`quality_words`、`url_params` もある。`play.html` に
 ゲーム名やジャンルで分岐を書かない（`tests/test_page_spec.py` が止める）。
 
@@ -114,7 +252,7 @@ APK を本編にするなら、マニフェストに `title_ja`（日本語の�
 
 ## 5. 素材
 
-- CC0 かオリジナルだけ。Quaternius は使わない。有料素材は先にオーナーに聞く。
+- リポジトリにコミットする素材は CC0 かオリジナルだけ。Quaternius は使わない。有料素材は先にオーナーに聞く。フォントは OFL。ビルドによっては、リポジトリに入れない商用ライセンスのパック（Synty、Mixamo 等）を repo 外から使うことがある（[docs/PARTS.md](PARTS.md) の台帳の節）。
 - 足したら台帳（`assets/LEDGER.json`）に記録し、`python3 tools/asset_ledger.py credits --write`
   と `python3 tools/asset_ledger.py check`（0 errors）。
 - モデルは同梱素材から（`assets/models/kenney/...`）。マニフェストの `bundle_assets` に足す。

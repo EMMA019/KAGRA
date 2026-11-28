@@ -181,9 +181,11 @@ pub struct MeshData {
     pub vertices: Vec<Vertex3>,
     pub indices: Vec<u32>,
     pub albedo: Option<AlbedoRgba>,
-    /// Pre-encoded KTX2 base color. Used when the device has the matching
-    /// compression feature. An RGBA `albedo` is the fallback.
-    pub albedo_ktx: Option<crate::ktx_image::KtxImage>,
+    /// Pre-encoded KTX2 base-colour variants. The renderer uploads
+    /// the variant whose compression family the device exposes;
+    /// the RGBA `albedo` (which the loader also decodes for such
+    /// meshes) is the fallback when none fits.
+    pub albedo_ktx: crate::ktx_image::KtxVariants,
     /// MToon matcap (SphereAdd). Present for hair with a matcap texture.
     pub matcap: Option<AlbedoRgba>,
     /// MToon / glTF normal map (RGBA, blue channel is the bump).
@@ -202,6 +204,11 @@ pub struct MeshData {
     /// 0 = discard when `tex.a < 0.5` (procedural meshes).
     /// `> 0` = MASK cutoff. `-1` = OPAQUE (no discard). `<= -1.5` = BLEND.
     pub alpha_cut: f32,
+    /// Opt-in: the shadow pass alpha-tests this mesh's albedo with the
+    /// same cutout rule as the main pass, so a leaf card casts a
+    /// leaf-shaped shadow instead of a solid quad. Default false —
+    /// every non-opted mesh keeps the historical solid shadow.
+    pub shadow_alpha: bool,
     pub double_sided: bool,
     pub sampler: TexSampler,
     /// glTF emissiveStrength. The dump wins when it sets `emissive`.
@@ -248,6 +255,12 @@ pub enum Material {
     Toon = 5,
     /// Water: procedural waves + Fresnel + IBL reflection. Same shader family, not a second renderer.
     Water = 6,
+    /// Wind grass: an instanced blade (`primitives::grass_blade_mesh`)
+    /// bent in the vertex shader by the scene's `grass_sway` amplitude
+    /// (rides location 7 w, the slot clear water uses for its fade).
+    /// Shading is the plain Solid PBR path; only the vertex stage
+    /// differs. Opt-in per instance — no other material moves.
+    GrassBlade = 7,
 }
 
 /// One of four local lights (`slot=0..3`). Intensity 0 = unused (no slot leak).
@@ -357,6 +370,15 @@ impl Instance {
 pub struct Batch {
     pub mesh: MeshId,
     pub instances: Vec<Instance>,
+    /// Content key for a batch whose instances are a pure function of
+    /// data that does not change while the key does not (the wind-grass
+    /// batch keys on its field table). 0 = dynamic: the renderer must
+    /// reconvert the instances every frame. A nonzero key lets the
+    /// renderer reuse the previous conversion while mesh, count and
+    /// key all match — the instances themselves are still compared
+    /// nowhere; the key IS the contract, set only by generators that
+    /// can prove it (see `world_doc::grass_table_key`).
+    pub cache_key: u64,
 }
 
 /// 視点。`aspect` は描画時の画面比なので、ここには持たせない。
@@ -696,6 +718,27 @@ pub struct Scene3D {
     /// フォグが効き始める距離と、完全に覆う距離。
     pub fog_start: f32,
     pub fog_end: f32,
+    /// Opt-in aerial perspective: fog blends toward the procedural
+    /// atmosphere colour along each fragment's own view ray instead of
+    /// the flat `fog_color`, so a distant surface dissolves into the
+    /// sky it is seen against. False keeps the historical flat fog.
+    pub fog_atmosphere: bool,
+    /// Opt-in height fog: exponential density falloff (1/m) weighting
+    /// the fog path by altitude — low ground fogs faster than canopy
+    /// at the same distance. 0 = off (historical distance-only fog).
+    pub fog_height: f32,
+    /// Opt-in clear water: water-material draws move to a blended
+    /// pass after the opaque scene, sampling the opaque scene's eye
+    /// depth for a shore-soft, depth-faded alpha. False keeps the
+    /// historical single-pass water shading bit-identical.
+    pub water_clear: bool,
+    /// Water column thickness (m) at which the clear-water alpha
+    /// reaches full opacity. Only meaningful while `water_clear`.
+    pub water_fade: f32,
+    /// Wind sway amplitude (m at a blade tip) for `GrassBlade`
+    /// instances, bent in the vertex shader. 0 = still air: opted-in
+    /// grass stands unbent and every other material is untouched.
+    pub grass_sway: f32,
     /// Fat lines fade out between these two view depths (start, end).
     /// `end <= start` leaves lines unfaded.
     pub line_fade: [f32; 2],
@@ -739,6 +782,11 @@ impl Default for Scene3D {
             fog_color: [130, 165, 205, 255],
             fog_start: 120.0,
             fog_end: 420.0,
+            fog_atmosphere: false,
+            fog_height: 0.0,
+            water_clear: false,
+            water_fade: 0.45,
+            grass_sway: 0.0,
             line_fade: [0.0, 0.0],
             ibl: 0.35,
             exposure: 1.0,
@@ -859,7 +907,51 @@ impl SceneBuilder {
             None => self.batches.push(Batch {
                 mesh,
                 instances: vec![inst],
+                cache_key: 0,
             }),
+        }
+    }
+
+    /// Push a whole generated run of same-mesh, same-material
+    /// instances at once (the wind-grass fields). Same frustum rule
+    /// as [`SceneBuilder::push_instance`], but the batch lookup and
+    /// the bounds lookup happen once for the run. `cache_key` is
+    /// recorded on the batch (see [`Batch::cache_key`]); pass 0 for
+    /// content the caller cannot prove static.
+    pub fn push_instances(&mut self, mesh: MeshId, insts: &[Instance], cache_key: u64) {
+        if insts.is_empty() {
+            return;
+        }
+        let bounds = self
+            .bounds
+            .iter()
+            .find(|(m, _)| *m == mesh)
+            .map(|(_, b)| *b);
+        let material = insts[0].material;
+        let idx = match self.batches.iter().position(|b| {
+            b.mesh == mesh && b.instances.first().is_some_and(|i| i.material == material)
+        }) {
+            Some(i) => i,
+            None => {
+                self.batches.push(Batch {
+                    mesh,
+                    instances: Vec::new(),
+                    cache_key,
+                });
+                self.batches.len() - 1
+            }
+        };
+        if self.batches[idx].cache_key == 0 {
+            self.batches[idx].cache_key = cache_key;
+        }
+        for inst in insts {
+            if let Some(local) = bounds {
+                if !self.frustum.intersects(&local.transformed(inst.model)) {
+                    self.culled += 1;
+                    continue;
+                }
+            }
+            self.batches[idx].instances.push(*inst);
         }
     }
 
@@ -969,6 +1061,46 @@ pub mod primitives {
                 Vertex3::with_uv(Vec3::new(-w, 0.0, -d), n, [0.0, 1.0]),
             ],
             indices: vec![0, 1, 2, 0, 2, 3],
+            ..MeshData::default()
+        }
+    }
+
+    /// One grass blade for the wind-grass system (`Material::GrassBlade`):
+    /// a tapered strip with a real arc — root pair, two mid pairs and a
+    /// tip point, 5 triangles / 7 vertices (G7: the G5 blade was one
+    /// straight kink; the extra station lets the strip curve, so a
+    /// field reads as plants bending, not spikes standing). Unit size
+    /// (1 wide, 1 tall, base at the origin); the instance matrix scales
+    /// it to a real blade, so one blade costs 5 triangles and a
+    /// 60 000-blade field is 300 000 triangles in a single instanced
+    /// draw. `uv.y` is the height fraction (0 root, 1 tip): the vertex
+    /// shader's sway weight is `uv.y^2`, and the vertex colour carries
+    /// the root→tip gradient (dark base, lit tip) the instance tint
+    /// then varies per blade; the root station sits darker than a
+    /// linear gradient would put it, the first half of the root-AO
+    /// term the fragment branch finishes. Normals point up, not at the
+    /// viewer: a blade lit like the ground it grows from stays soft
+    /// from every angle instead of flashing as it turns. The caller
+    /// sets `double_sided` (a strip has no inside) and `alpha_cut = -1`
+    /// (no texture, nothing to cut).
+    pub fn grass_blade_mesh() -> MeshData {
+        let up = Vec3::Y;
+        let v = |x: f32, y: f32, z: f32, t: f32, shade: f32| {
+            let mut vert = Vertex3::with_uv(Vec3::new(x, y, z), up, [t, t]);
+            vert.color = [shade, shade, shade, 1.0];
+            vert
+        };
+        MeshData {
+            vertices: vec![
+                v(-0.5, 0.0, 0.0, 0.0, 0.30),
+                v(0.5, 0.0, 0.0, 0.0, 0.30),
+                v(-0.40, 0.34, 0.03, 0.34, 0.52),
+                v(0.40, 0.34, 0.03, 0.34, 0.52),
+                v(-0.25, 0.68, 0.11, 0.68, 0.78),
+                v(0.25, 0.68, 0.11, 0.68, 0.78),
+                v(0.0, 1.0, 0.26, 1.0, 1.0),
+            ],
+            indices: vec![0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6],
             ..MeshData::default()
         }
     }

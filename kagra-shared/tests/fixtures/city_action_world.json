@@ -1,5 +1,52 @@
 {
   "game": {
+    "arena": {
+      "boss_kills": [
+        25,
+        70,
+        130
+      ],
+      "boss_secs": [
+        80.0,
+        200.0,
+        360.0
+      ],
+      "difficulties": [
+        {
+          "boss_hp_mult": 0.85,
+          "count_add": -6,
+          "dmg_mult": 0.8,
+          "hp_mult": 0.85,
+          "name": "DIFFICULTY 1",
+          "speed_mult": 1.0,
+          "sub": "EASY - THIN RANKS",
+          "tier_cap": 3
+        },
+        {
+          "boss_hp_mult": 1.0,
+          "count_add": 0,
+          "dmg_mult": 1.0,
+          "hp_mult": 1.0,
+          "name": "DIFFICULTY 2",
+          "speed_mult": 1.0,
+          "sub": "NORMAL - THE FULL HORDE",
+          "tier_cap": 4
+        },
+        {
+          "boss_hp_mult": 1.3,
+          "count_add": 6,
+          "dmg_mult": 1.25,
+          "hp_mult": 1.3,
+          "name": "DIFFICULTY 3",
+          "speed_mult": 1.06,
+          "sub": "HARD - NO MERCY",
+          "tier_cap": 5
+        }
+      ],
+      "half": 16.0,
+      "melee_range": 2.9,
+      "melee_rest": 0.12
+    },
     "audio": {
       "bgm": {
         "fade_secs": 0.5,
@@ -173,50 +220,12 @@
     "meta": {
       "catalog": [
         {
-          "clip_cast": "cast_1h",
-          "desc": "Heals 9 HP in combat every 10s",
-          "id": "comp.megan",
-          "kind": "companion",
-          "model": "assets/models/comp_megan.glb",
-          "name": "MEGAN",
-          "price": 0,
-          "role": "HEALER",
-          "stars": [],
-          "weapon": null
-        },
-        {
-          "clip_cast": "cast_2h",
-          "desc": "Aura: +8% speed, +15% ult gain nearby",
-          "id": "comp.leonard",
-          "kind": "companion",
-          "model": "assets/models/comp_leonard.glb",
-          "name": "LEONARD",
-          "price": 650,
-          "role": "BUFFER",
-          "stars": [],
-          "weapon": null
-        },
-        {
-          "clip_cast": "cast_1h",
-          "desc": "Casts your element at the nearest foe",
-          "id": "comp.nightshade",
-          "kind": "companion",
-          "model": "assets/models/comp_nightshade.glb",
-          "name": "NIGHTSHADE",
-          "price": 1000,
-          "role": "CASTER",
-          "stars": [],
-          "weapon": null
-        },
-        {
-          "clip_cast": null,
           "desc": "The all-round sword",
           "id": "wep.standard",
           "kind": "weapon",
           "model": "assets/models/city/wep_standard.glb",
           "name": "STANDARD",
           "price": 0,
-          "role": "",
           "stars": [
             {
               "dmg": 0.0,
@@ -258,14 +267,12 @@
           "weapon": 0
         },
         {
-          "clip_cast": null,
           "desc": "A quarter faster, lighter cuts",
           "id": "wep.swift",
           "kind": "weapon",
           "model": "assets/models/city/wep_swift.glb",
           "name": "SWIFT",
           "price": 400,
-          "role": "",
           "stars": [
             {
               "dmg": 0.0,
@@ -307,14 +314,12 @@
           "weapon": 1
         },
         {
-          "clip_cast": null,
           "desc": "Slow, wide and heavy-hitting",
           "id": "wep.heavy",
           "kind": "weapon",
           "model": "assets/models/city/wep_heavy.glb",
           "name": "HEAVY",
           "price": 650,
-          "role": "",
           "stars": [
             {
               "dmg": 0.0,
@@ -356,14 +361,12 @@
           "weapon": 2
         },
         {
-          "clip_cast": null,
           "desc": "Every cut leaves a burn",
           "id": "wep.ember",
           "kind": "weapon",
           "model": "assets/models/city/wep_ember.glb",
           "name": "EMBER",
           "price": 500,
-          "role": "",
           "stars": [
             {
               "dmg": 0.0,
@@ -405,14 +408,12 @@
           "weapon": 3
         },
         {
-          "clip_cast": null,
           "desc": "Every cut chills and slows",
           "id": "wep.frost",
           "kind": "weapon",
           "model": "assets/models/city/wep_frost.glb",
           "name": "FROST",
           "price": 500,
-          "role": "",
           "stars": [
             {
               "dmg": 0.0,
@@ -454,14 +455,12 @@
           "weapon": 4
         },
         {
-          "clip_cast": null,
           "desc": "Every cut arcs to a neighbour",
           "id": "wep.volt",
           "kind": "weapon",
           "model": "assets/models/city/wep_volt.glb",
           "name": "VOLT",
           "price": 650,
-          "role": "",
           "stars": [
             {
               "dmg": 0.0,
@@ -565,7 +564,7 @@
     "seed": 11,
     "speed": 5.4,
     "stick_dead": 0.12,
-    "stick_px": 70.0,
+    "stick_px": 52.0,
     "title": "City Action",
     "zombie_radius": 0.42,
     "zombie_speed": 1.9

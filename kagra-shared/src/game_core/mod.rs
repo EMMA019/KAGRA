@@ -25,6 +25,12 @@
 //! - [`declare_walkers`]: the skinned twin of `declare_models` — name every walker model a
 //!   game may show later (bosses, summons), so its slots are pinned from the first frame.
 //! - [`platform`]: a platformer body (run, jump, dash, coyote time, one-way and moving platforms).
+//! - [`platform3d`]: the third-person 3D platformer body (follow camera, AABB platforms,
+//!   rider carry, checkpoints, data-declared flight) for obby-style kits.
+//! - [`camera_rig`]: the shared camera rigs — the follow rig (yaw is the player's, set at
+//!   spawn and moved only by their drag; a damped focus, softer vertically) and a
+//!   cinematic orbit rig. The invariants are pinned by tests so a camera change breaks
+//!   in CI, not on a device.
 //! - [`pickup`]: world items the hero collects by walking over them (placed fixtures and
 //!   combat drops: magnet drift, lifetimes, drop caps, respawning spots).
 //! - [`grid`]: square-grid moves for tactics (reach with move costs, paths, ranges).
@@ -33,6 +39,8 @@
 //! - [`tween`]: easing curves, tweens, timers, there-and-back motion.
 //! - [`progress`]: stages unlocked and a record per stage, kept on the device (`page.save`),
 //!   and the stage select on the first story card.
+//! - [`raising`]: the tamer state machine (five stats, care meters, the weekly clock,
+//!   care mistakes, evolution thresholds) as pure, save-shaped logic.
 //! - [`upgrades`]: permanent base-stat levels — a data-driven table (per-level gain, cap,
 //!   geometric price curve) a kit declares in JSON, plus the level state its save keeps.
 //! - [`floats`]: damage numbers and words rising from a spot in the world.
@@ -56,6 +64,7 @@
 
 pub mod anim;
 pub mod boss;
+pub mod camera_rig;
 pub mod chibi;
 pub mod chibi3d;
 pub mod collide;
@@ -77,8 +86,10 @@ pub mod motion;
 pub mod physics2d;
 pub mod pickup;
 pub mod platform;
+pub mod platform3d;
 pub mod portrait;
 pub mod progress;
+pub mod raising;
 pub mod result;
 pub mod run;
 pub mod stick;

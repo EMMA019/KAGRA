@@ -36,12 +36,18 @@ def camel(slug: str) -> str:
 
 def rust_kit(src: str, slug: str, title: str) -> str:
     head, sep, body = src.partition("\nuse serde")
+    # The head is replaced by the new doc comment, but `use` lines above
+    # `use serde` in the template (starter.rs has `use std::cell::Cell;`)
+    # are code, not comments: carry them over or the kit does not compile.
+    kept = [line for line in head.splitlines() if line.startswith("use ")]
     head = (
         f"//! {title}: a kit made from the Starter template (`scripts/new_kit.py`).\n"
         "//!\n"
         "//! Change the parts marked `GAME:` (the spec, the rules in `step_sim`, the look in\n"
         "//! `build_doc` and the HUD). docs/making_a_game.md walks through it.\n"
     )
+    if kept:
+        head += "\n" + "\n".join(kept) + "\n"
     body = body.replace('title: "Starter".into()', f"title: {json.dumps(title)}.into()")
     body = re.sub(r"\bStarterSpec\b", f"{camel(slug)}Spec", body)
     body = re.sub(r"\bStarter\b", camel(slug), body)

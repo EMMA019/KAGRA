@@ -11,8 +11,18 @@ Android / Windows) runs every game; a game is a **kit** (one Rust file implement
 `KitHost`) plus **JSON** (its world and its manifest). Every PR gets a phone preview link.
 The owner plays it on a phone and says what feels wrong; agents build, verify and ship.
 
-The shipped games today: HOP-BEAT (rhythm hop), Neon Cat (lane runner), Moonlit Swarm
-(survivor arena), Lantern Watch (tap defense), Crate Tower (one-button stacker), Station Escape (side-on platformer), Moonlit Tactics (tactics, in progress), Engine Lab (a playground for the shared parts), Diamond Days (baseball manager, in progress). Starter (`kagra-shared/src/starter.rs`) is the template.
+The games today (18 kits in `kit_host::KITS`): Moonlit Swarm (survivor arena, shipped on
+CrazyGames), HOP-BEAT (rhythm hop), Neon Cat (lane runner), Neon Run / Lumen (3D flyer),
+Lantern Watch (tap defense), Crate Tower (one-button stacker), Station Escape (side-on
+platformer), Moonlit Tactics (tactics, in progress), Diamond Days (baseball manager, in
+progress), city_action / Fallen Streets (top-down action RPG), Creature Tamer (raising sim),
+forest_fps and forest_fps_dark (forest FPS, bright / photoreal-night), forest_obby (3D
+platformer), Engine Lab (a playground for the shared parts), Synty Cast (cast demo) and
+Garden Demo (renderer showcase, in-flight WIP). Starter (`kagra-shared/src/starter.rs`) is
+the template. One hybrid: Dusk Horde (`world_survivor.rs`) runs inside WorldPlay rather
+than as a KITS entry. Six kits (Creature Tamer, both forest FPS kits, forest_obby,
+Synty Cast, Garden Demo) keep their manifests parked outside `games/` to stay under the
+preview census — see `docs/PARTS.md`.
 
 ## Rules
 
@@ -97,16 +107,18 @@ Preview links: `https://emma019.github.io/KAGRA/pr/<n>/play.html?game=<slug>`
 
 | What | Where |
 |---|---|
-| Kits (games) | `kagra-shared/src/{starter,lantern_watch,crate_tower,station_escape,moonlit_tactics,survivor_arena,hop_beat,neon_cat}.rs`, registry `kit_host.rs` |
-| Shared game parts | `kagra-shared/src/game_core/`, `hud_kit.rs` |
-| Renderer (wgpu 30; WebGPU, WebGL2, native) | `kagra-shared/src/render/` (2D: rounded quads, glyph atlas) |
+| Kits (games) | `kagra-shared/src/{starter,survivor_arena,city_action,creature_tamer,forest_fps,forest_fps_dark,forest_obby,diamond_days,hop_beat,neon_cat,neon_run,lantern_watch,crate_tower,station_escape,moonlit_tactics,engine_lab,synty_cast,garden_demo}.rs` (18), registry `kit_host.rs` (`KITS`); Dusk Horde is `world_survivor.rs` on WorldPlay |
+| Shared game parts | `kagra-shared/src/game_core/` (34 modules; catalog `docs/PARTS.md`), `hud_kit.rs`, `hud_art.rs` |
+| Renderer (wgpu 30; WebGPU, WebGL2, native) | `kagra-shared/src/render/` (2D: rounded quads, glyph atlas); quality tiers `kagra-shared/src/quality.rs` + `quality_tiers.json` |
 | Fonts | `kagra-shared/src/font.rs` (Public Sans, Zen Maru Gothic, Cinzel; PixelMplus off wasm) |
 | Browser page | `scripts/preview_site/` (`play.html`, `quality.js`, `meta.js`, `portal.js`, `perf.js`) |
-| Manifests | `games/<slug>_minimal.json` (`page`, `platform`, `meta`, `bundle_assets`) |
+| Manifests | `games/<slug>_minimal.json` (`page`, `platform`, `meta`, `bundle_assets`); six kits park theirs outside `games/` (census — see `docs/PARTS.md`) |
+| Preview build | `bash scripts/build_wasm.sh` (builds the wasm; the preview script only copies it), then `python scripts/build_browser_preview.py --out dist/preview --require-pkg` |
+| Product / portal route | `scripts/make_asset_pack.py` (folds a game into one `assets.pack.zip`) + `scripts/package_portal.py`; portal packages live outside the repo under `~/workspace/portal-pkg-*/` |
 | Design notes per game | `docs/design/`, `docs/runner_kit.md`, `docs/enemy_kit.md`, `docs/meta_core.md` |
 | Publishing | `docs/PUBLISHING.md`, `docs/publishing/` |
 | Agent build logs | `docs/agent-runs/` |
-| Roadmap / review | `docs/ROADMAP.ja.md`, `docs/REVIEW.ja.md` |
+| Roadmap / review | `docs/ROADMAP.ja.md`, `docs/REVIEW.ja.md` (dated snapshots, not current orientation) |
 
 ## Legacy
 

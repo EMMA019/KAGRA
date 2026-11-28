@@ -1,0 +1,12 @@
+{
+  "game": {
+    "audio": {
+      "enabled": false
+    },
+    "id": "garden_demo",
+    "seed": 20261126,
+    "title": "Kyoto Garden"
+  },
+  "genre": "garden_demo",
+  "version": 1
+}

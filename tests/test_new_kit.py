@@ -45,6 +45,10 @@ def test_a_new_kit_is_renamed_registered_and_shipped(scratch):
     assert 'title: "Lantern Run".into()' in kit
     code = kit.split("\nuse serde", 1)[1]
     assert "Starter" not in code and "starter" not in code, "no template name left in the code"
+    template = (ROOT / "kagra-shared/src/starter.rs").read_text(encoding="utf-8")
+    for line in template.splitlines():
+        if line.startswith("use "):
+            assert line in kit, f"the generated kit lost the template import: {line}"
     lib = (scratch / "kagra-shared/src/lib.rs").read_text(encoding="utf-8")
     assert "pub mod lantern_run;\n" in lib and "pub mod starter;\n" in lib
     mods = [line for line in lib.splitlines() if line.startswith("pub mod ")]

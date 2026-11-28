@@ -277,6 +277,7 @@ fn bloom_spills_light_around_bright_quad() {
                 glam::Mat4::from_translation(glam::Vec3::ZERO),
                 [255, 255, 255, 255],
             )],
+            cache_key: 0,
         }],
         ..Default::default()
     };
@@ -340,6 +341,7 @@ fn fxaa_smooths_edges_with_intermediate_colors() {
                 glam::Mat4::from_translation(glam::Vec3::ZERO),
                 [255, 255, 255, 255],
             )],
+            cache_key: 0,
         }],
         ..Default::default()
     };

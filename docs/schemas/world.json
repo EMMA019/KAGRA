@@ -326,6 +326,10 @@
           "type": ["string", "null"],
           "description": "PNG path or preset:core. Multiplies the emissive color. Strength stays on emissive."
         },
+        "normal_map": {
+          "type": ["string", "null"],
+          "description": "PNG path. Tangent-space normal map for a textured primitive prop (box / cylinder / plane / quad), sampled with the albedo's UVs. Omit = geometric normal only."
+        },
         "interact": {
           "$ref": "#/$defs/interact",
           "description": "Interaction metadata (talk / use / examine). None = plain scenery. on_use emits an event when the player presses J/attack in reach."

@@ -1417,6 +1417,62 @@ mod tests {
         });
     }
 
+    /// forest_fps_dark takes part in graphics tiers (hakoniwa S1):
+    /// the session serves its tier spec (the page's probe and the
+    /// perf tool's Find-my-limit gate on exactly this), the game's
+    /// own override rides along, and a tier can be installed.
+    #[test]
+    fn forest_fps_dark_takes_part_in_quality_tiers() {
+        let mut s = SharedSession::default();
+        s.load_game_json(include_str!("../tests/fixtures/forest_fps_dark_world.json"))
+            .unwrap();
+        let q = s.quality_json();
+        assert_ne!(q, "{}", "a tiered game serves its spec");
+        let v: serde_json::Value = serde_json::from_str(&q).unwrap();
+        assert_eq!(v["tiers"]["safe"]["bloom_scale"], 1.0);
+        // The spec stores f32; the JSON view widens it (1.4 reads
+        // back as 1.399999976158142), so compare with a tolerance.
+        let softness = v["tiers"]["max"]["shadow_softness"].as_f64().unwrap();
+        assert!((softness - 1.4).abs() < 1e-6, "max softness {softness}");
+        assert_eq!(v["tiers"]["max"]["ssao"], 4.0);
+        assert!(s.set_quality_tier("max"));
+        assert_eq!(s.quality_tier(), "max");
+        // The render path lays the active tier over a clone of the
+        // kit's doc: under max the clone carries the full treatment
+        // and the kit's authored bloom survives the scaling.
+        let mut doc = s.kit.as_ref().unwrap().document().clone();
+        s.quality.tier("max").unwrap().apply(&mut doc);
+        assert_eq!(doc.ssao, Some(4.0));
+        assert_eq!(doc.taa, Some(true));
+        assert_eq!(doc.shadow_cascades, Some(3));
+        assert_eq!(doc.bloom, Some(0.55), "the authored bloom survives");
+    }
+
+    /// sky_vista takes part in graphics tiers (hakoniwa S3): the
+    /// session serves its tier spec, the game's own override
+    /// rides along, and a tier can be installed. The stage used
+    /// to pin the top of the ladder by hand in its doc; now max
+    /// reproduces that authored picture and the lower tiers are
+    /// the way down it never had.
+    #[test]
+    fn sky_vista_takes_part_in_quality_tiers() {
+        let mut s = SharedSession::default();
+        s.load_game_json(include_str!("../tests/fixtures/sky_vista_world.json"))
+            .unwrap();
+        let q = s.quality_json();
+        assert_ne!(q, "{}", "a tiered game serves its spec");
+        let v: serde_json::Value = serde_json::from_str(&q).unwrap();
+        assert_eq!(v["tiers"]["safe"]["bloom_scale"], 1.0);
+        assert!(s.set_quality_tier("max"));
+        assert_eq!(s.quality_tier(), "max");
+        let mut doc = s.kit.as_ref().unwrap().document().clone();
+        s.quality.tier("max").unwrap().apply(&mut doc);
+        assert_eq!(doc.ssao, Some(4.0));
+        assert_eq!(doc.taa, Some(true));
+        assert_eq!(doc.shadow_cascades, Some(3));
+        assert_eq!(doc.bloom, Some(0.34), "the authored bloom survives");
+    }
+
     #[test]
     fn neon_cat_swipes_move_and_jump_mid_touch() {
         let mut s = SharedSession::default();

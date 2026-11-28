@@ -9,7 +9,9 @@ struct Globals {
     light: vec4<f32>,
     // rgb = フォグ色（リニア）
     fog_color: vec4<f32>,
-    // x = 効き始める距離、y = 覆いきる距離
+    // x = 効き始める距離、y = 覆いきる距離。
+    // z > 0.5 = 空気遠近法（フォグ色を視線方向の大気色にする、opt-in）。
+    // w > 0 = 高さフォグの密度減衰 (1/m、opt-in)。どちらも 0 が従来動作。
     fog_range: vec4<f32>,
     camera_pos: vec4<f32>,
     // x = IBL strength, y = exposure (1), z = elapsed seconds (water scroll), w = ACES on if >0.5.
@@ -75,6 +77,15 @@ struct Skin {
 // Prefiltered lat-long, 4 roughness rows. Sampled only when hemi_ground.w > 0.5.
 @group(3) @binding(0) var env_tex: texture_2d<f32>;
 @group(3) @binding(1) var env_samp: sampler;
+// Opaque-scene eye depth, written by the depth pass (fs_depth) before
+// the clear-water pass runs. Same encoding fs_depth writes: linear
+// metres, or eye / AO_DEPTH_SPAN packed to 0..1 on the direct unorm
+// path — g.cascade.z says which. Always bound (a 1x1 dummy when no
+// water pass runs); read only by the clear-water branch via
+// textureLoad, which needs no derivatives and is safe in a branch.
+// Rides inside the env group at binding 2: WebGPU's baseline
+// maxBindGroups is 4, so there is no group 4 to give it.
+@group(3) @binding(2) var scene_depth_tex: texture_2d<f32>;
 
 struct VsIn {
     @location(0) pos: vec3<f32>,
@@ -84,7 +95,8 @@ struct VsIn {
     @location(4) m2: vec4<f32>,
     @location(5) m3: vec4<f32>,
     @location(6) color: vec4<f32>,
-    // x = material id. y = clearcoat. z = clearcoat roughness. w unused.
+    // x = material id. y = clearcoat. z = clearcoat roughness.
+    // w = clear-water fade distance in metres (water only; 0 = legacy).
     @location(7) material: vec4<f32>,
     @location(8) uv: vec2<f32>,
     @location(9) mtoon: vec4<f32>,
@@ -163,7 +175,30 @@ struct VsOut {
 fn vs_main(in: VsIn) -> VsOut {
     let sk = skinned(in);
     let model = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
-    let world = model * vec4<f32>(sk.pos, 1.0);
+    var world = model * vec4<f32>(sk.pos, 1.0);
+    // Wind grass (material 7, opt-in): bend the blade around its root.
+    // material.w carries the scene's sway amplitude in metres at the
+    // tip (the slot clear water uses for its fade distance; 0 = still
+    // air, and every other material id skips this entirely). The bend
+    // weight is uv.y^2 — the blade geometry authors uv.y as its height
+    // fraction — so the root never moves and the tip travels most.
+    // Phase comes from the instance's world root (m3), so neighbouring
+    // blades disagree and a slow gust term (a travelling sine over the
+    // field) makes waves cross the meadow instead of the whole field
+    // nodding in unison. Time is g.env.z, the elapsed seconds the
+    // water scroll already uses — no new uniform, no new bind group.
+    if (in.material.x == 7.0 && in.material.w > 0.0) {
+        let bend = in.uv.y * in.uv.y;
+        let root = in.m3.xz;
+        let phase = dot(root, vec2<f32>(1.37, 1.91));
+        let t = g.env.z;
+        let gust = 0.6 + 0.4 * sin(t * 0.53 + root.x * 0.11 + root.y * 0.07);
+        let sway = sin(t * 1.9 + phase) * 0.65 + sin(t * 3.7 + phase * 1.7) * 0.35;
+        let amp = in.material.w * gust * bend;
+        world.x += sway * amp;
+        world.z += sway * amp * 0.6 + amp * 0.35;
+        world.y -= abs(sway) * amp * 0.25;
+    }
 
     var out: VsOut;
     out.clip = g.view_proj * world;
@@ -355,6 +390,67 @@ fn vs_shadow_2(in: VsIn) -> @builtin(position) vec4<f32> {
 @fragment
 fn fs_shadow_depth(@builtin(position) clip: vec4<f32>) -> @location(0) vec4<f32> {
     let d = clip.z;
+    return vec4<f32>(d, d, d, 1.0);
+}
+
+// Alpha-tested shadow casting, opt-in per mesh (MeshData.shadow_alpha).
+// The plain shadow entries above output only the clip position, so a
+// cutout card would cast its full quad; these variants carry the uv +
+// alpha sentinel through and discard with the fs_main cutout rule, so
+// an opted-in leaf card casts a leaf-shaped shadow. The albedo texture
+// is group 1, already bound per mesh in the shadow pass for the skin
+// palette — no new bind group (WebGPU's baseline maxBindGroups is 4).
+struct ShadowAlphaOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) alpha_cut: f32,
+}
+
+fn shadow_alpha_out(in: VsIn, vp: mat4x4<f32>) -> ShadowAlphaOut {
+    var out: ShadowAlphaOut;
+    out.clip = shadow_clip(in, vp);
+    out.uv = in.uv;
+    out.alpha_cut = in.alpha_cut;
+    return out;
+}
+
+@vertex
+fn vs_shadow_a(in: VsIn) -> ShadowAlphaOut {
+    return shadow_alpha_out(in, g.light_view_proj);
+}
+
+@vertex
+fn vs_shadow_a1(in: VsIn) -> ShadowAlphaOut {
+    return shadow_alpha_out(in, g.cascade1);
+}
+
+@vertex
+fn vs_shadow_a2(in: VsIn) -> ShadowAlphaOut {
+    return shadow_alpha_out(in, g.cascade2);
+}
+
+// The fs_main cutout rule, verbatim: MASK discards below its cutoff,
+// the legacy 0 sentinel discards below 0.5, opaque / blend never do.
+// The sample stays ahead of the branch (uniform control flow).
+fn shadow_alpha_discard(in: ShadowAlphaOut) {
+    let tex = textureSample(albedo_tex, albedo_samp, in.uv);
+    let cut = in.alpha_cut;
+    if (cut > 0.0 && tex.a < cut) {
+        discard;
+    } else if (cut == 0.0 && tex.a < 0.5) {
+        discard;
+    }
+}
+
+@fragment
+fn fs_shadow_cut(in: ShadowAlphaOut) {
+    shadow_alpha_discard(in);
+}
+
+@fragment
+fn fs_shadow_depth_cut(in: ShadowAlphaOut) -> @location(0) vec4<f32> {
+    shadow_alpha_discard(in);
+    let d = in.clip.z;
     return vec4<f32>(d, d, d, 1.0);
 }
 
@@ -706,6 +802,36 @@ fn water_normal(world: vec3<f32>, geo_n: vec3<f32>) -> vec3<f32> {
     return normalize(normalize(geo_n) + bump);
 }
 
+// Clear-water sparkle octave: a finer fbm gradient scrolled mostly
+// along +X (the garden stream's run) folded into the base water
+// normal, so the surface breaks into moving glints instead of one
+// smooth gloss. Same scroll class as the base octaves — prettier,
+// not faster. Only the clear-water branch calls this.
+fn water_normal_clear(world: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
+    let t = g.env.z;
+    let uv = world.xz * vec2<f32>(1.15, 1.9) + vec2<f32>(t * 0.14, t * 0.03);
+    let e = 0.08;
+    let gx = fbm(uv + vec2<f32>(e, 0.0)) - fbm(uv - vec2<f32>(e, 0.0));
+    let gz = fbm(uv + vec2<f32>(0.0, e)) - fbm(uv - vec2<f32>(0.0, e));
+    return normalize(base + vec3<f32>(gx * 0.9, 0.0, gz * 0.9));
+}
+
+// Procedural atmosphere (Rayleigh / Mie mix) along a view direction.
+// Not three.js Sky source. Returns the full sky colour for that ray,
+// including the below-horizon ground blend, so a fragment fogged to
+// 100% with this colour matches the sky drawn behind it exactly. The
+// sky branch and the aerial-perspective fog share this one model.
+fn atmosphere_sky(dir: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
+    let up = dir.y;
+    let cos_s = clamp(dot(dir, sun), 0.0, 1.0);
+    let rayleigh = vec3<f32>(0.22, 0.42, 0.95) * (1.0 - exp(-1.4 / max(up + 0.2, 0.08)));
+    let mie = vec3<f32>(1.0, 0.82, 0.55) * pow(cos_s, 12.0) * 0.45;
+    let horizon = vec3<f32>(0.95, 0.62, 0.38) * pow(1.0 - abs(up), 8.0);
+    let ground = vec3<f32>(0.04, 0.035, 0.03);
+    let air = rayleigh + mie + horizon;
+    return mix(ground, air, smoothstep(-0.2, 0.08, up));
+}
+
 @fragment
 fn fs_main(in: VsOut) -> FragOut {
     let mat_id = i32(in.material.x + 0.5);
@@ -742,25 +868,19 @@ fn fs_main(in: VsOut) -> FragOut {
         // Dark skies (Lumen). A saturated magenta at dir.y == 0 sat on the
         // phone's 8-bit present as a pink line across the middle of the frame.
         // Keep a faint warm lift and fade it out well above the horizon.
+        // (LOOKS, 2026-11-28: the plum horizon still read as a magenta
+        // band behind the FPS night forest's fog, so the lift is now a
+        // deep indigo — same shape, night-blue instead of red-purple.)
         let night = 1.0 - smoothstep(0.05, 0.22, day_mix);
         let night_col = mix(
-            vec3<f32>(0.10, 0.035, 0.08),
+            vec3<f32>(0.045, 0.032, 0.078),
             vec3<f32>(0.012, 0.016, 0.05),
             smoothstep(-0.20, 0.55, dir.y),
         );
         var col = mix(day_col, night_col, night);
         // Opt-in atmosphere. Omitted sky_model keeps the gradient above.
-        // The shape is a Rayleigh / Mie mix. Not three.js Sky source.
         if (g.cascade.w > 0.5) {
-            let sun = normalize(-g.light.xyz);
-            let up = dir.y;
-            let cos_s = clamp(dot(dir, sun), 0.0, 1.0);
-            let rayleigh = vec3<f32>(0.22, 0.42, 0.95) * (1.0 - exp(-1.4 / max(up + 0.2, 0.08)));
-            let mie = vec3<f32>(1.0, 0.82, 0.55) * pow(cos_s, 12.0) * 0.45;
-            let horizon = vec3<f32>(0.95, 0.62, 0.38) * pow(1.0 - abs(up), 8.0);
-            let ground = vec3<f32>(0.04, 0.035, 0.03);
-            let air = rayleigh + mie + horizon;
-            col = mix(ground, air, smoothstep(-0.2, 0.08, up));
+            col = atmosphere_sky(dir, normalize(-g.light.xyz));
         }
         return frag(vec4<f32>(present_rgb(col), 1.0), 0.0);
     }
@@ -846,7 +966,15 @@ fn fs_main(in: VsOut) -> FragOut {
     } else if (mat_id == 6) {
         // Water: two scrolling normals + Fresnel + SH reflection.
         // Not a Water Renderer / V2. No SSR, no physics sim, no caustics.
-        let nw = water_normal(in.world, n);
+        // material.w > 0 opts the instance into clear water (drawn in
+        // the blended pass after the opaque scene): a third sparkle
+        // octave in the normal and a true depth fade below. At 0 the
+        // branch is the historical shading, bit for bit.
+        let clear_water = in.material.w > 0.0;
+        var nw = water_normal(in.world, n);
+        if (clear_water) {
+            nw = water_normal_clear(in.world, nw);
+        }
         let v = normalize(g.camera_pos.xyz - in.world);
         let ndotv = max(dot(nw, v), 0.0);
         let fresnel = pow(1.0 - ndotv, 5.0);
@@ -859,8 +987,67 @@ fn fs_main(in: VsOut) -> FragOut {
         lit += env_specular(r, 0.08) * mix(0.22, 1.05, fresnel);
         lit += env_irradiance(nw) * body * 0.20;
         lit += vec3<f32>(0.95, 0.97, 1.0) * spec_sun * 0.55 * sh;
-        // Cheap depth fade: looking down is more transmissive (no scene-depth prepass).
-        alpha = mix(0.92, 0.34, ndotv) * in.color.a;
+        if (clear_water) {
+            // Depth fade against the opaque scene's eye depth: the
+            // water column over the bed sets the alpha — feathered
+            // to nothing at the shoreline where the column vanishes,
+            // full once the column reaches material.w metres. The
+            // Fresnel lift keeps grazing angles mirror-like even
+            // over the shallows. The bed is already in the frame;
+            // this pass only blends over it.
+            let stored = textureLoad(scene_depth_tex, vec2<i32>(in.clip.xy), 0).r;
+            let dspan = g.cascade.z;
+            let bed_eye = select(stored, stored * dspan, dspan > 1.0);
+            let near = max(g.shadow.z, 1e-3);
+            let far = max(g.shadow.w, near + 0.01);
+            let water_eye = (near * far) / max(far - in.clip.z * (far - near), 1e-4);
+            let column = max(bed_eye - water_eye, 0.0);
+            var a = saturate(column / in.material.w);
+            a *= smoothstep(0.0, 0.05, column);
+            a = saturate(a + fresnel * 0.85 * (1.0 - a));
+            alpha = a * in.color.a;
+            // Sun glitter: a tight second lobe on the perturbed
+            // normal, so the flow reads as sparkle, not gloss.
+            lit += vec3<f32>(1.0, 0.98, 0.92)
+                * pow(max(dot(nw, normalize(v + ldir)), 0.0), 340.0) * 1.6 * sh;
+        } else {
+            // Cheap depth fade: looking down is more transmissive (no scene-depth prepass).
+            alpha = mix(0.92, 0.34, ndotv) * in.color.a;
+        }
+    } else if (mat_id == 7) {
+        // Wind grass: a blade is all diffuse. It takes the same sun,
+        // shadow and IBL-diffuse terms as the ground it grows from —
+        // so it sits in the scene's light — and skips the GGX lobe,
+        // the local lights and the specular IBL the full PBR path
+        // pays per fragment. A meadow is overdraw-bound (a foreground
+        // pixel stacks many blades), so this branch is the difference
+        // between a full frame budget and half of one.
+        //
+        // G7 shading terms, all from data the blade already carries
+        // (uv.y is the height fraction; the sun is g.light):
+        // - Root AO: the root third darkens toward 0.45 — a real
+        //   occlusion term (neighbouring blades and the ground plane
+        //   shade the root), NOT the vertex-colour gradient: it
+        //   multiplies the whole lighting sum, IBL included, so a
+        //   root in shadow stays darker than a root in sun by the
+        //   same ratio at every exposure.
+        // - Backlight wrap: a thin-leaf translucency approximation.
+        //   When the view looks toward the sun, light wraps through
+        //   the blade (wrap diffuse on the sun term) and a forward-
+        //   scatter glow adds sun-coloured light scaled by how
+        //   aligned view and sun are — a backlit field glows instead
+        //   of going flat dark. Both terms fade in with height (a
+        //   root transmits nothing) and respect the shadow factor.
+        let hgt = clamp(in.uv.y, 0.0, 1.0);
+        let root_ao = mix(0.45, 1.0, smoothstep(0.0, 0.38, hgt));
+        let wrap = clamp((dot(n, ldir) + 0.55) / 1.55, 0.0, 1.0);
+        let sun_term = max(ndl, wrap * wrap * 0.85);
+        lit = albedo * (ambient + (1.0 - ambient) * sun_term * sh);
+        lit += albedo * env_irradiance(n) * 0.6;
+        let view_dir = normalize(in.world - g.camera_pos.xyz);
+        let forward = pow(clamp(dot(view_dir, ldir) * 0.5 + 0.5, 0.0, 1.0), 6.0);
+        lit += albedo * vec3<f32>(1.0, 0.83, 0.58) * (forward * hgt * sh * 0.55);
+        lit *= root_ao;
     } else {
         // Radial contact blob: soft round AO under feet/pieces instead of a hard square.
         if (alpha < 0.72 && mat_id == 0) {
@@ -933,13 +1120,40 @@ fn fs_main(in: VsOut) -> FragOut {
         emit_strength = saturate(max(em.r, max(em.g, em.b)));
     }
 
-    let dist = length(in.world - g.camera_pos.xyz);
+    // Distance fog. Legacy behaviour: a linear blend toward the flat
+    // fog colour over fog_range.x..y. Two opt-in layers, both off at 0
+    // so every existing scene renders exactly as before:
+    //  - fog_range.z > 0.5 (aerial perspective): the blend target is
+    //    the atmosphere colour along this fragment's own view ray, so
+    //    distance dissolves into the sky it is seen against — warm
+    //    toward the sun, cool away from it — instead of one flat tint.
+    //  - fog_range.w > 0 (height fog): the path length is weighted by
+    //    the exponential density profile exp(-y*w) integrated along
+    //    the ray, so low ground fogs faster than high canopy at the
+    //    same distance and the scene gains depth layers.
+    let to_frag = in.world - g.camera_pos.xyz;
+    let dist = length(to_frag);
+    var d_eff = dist;
+    if (g.fog_range.w > 0.0) {
+        let h = g.fog_range.w;
+        let cy = g.camera_pos.y;
+        let dy = in.world.y - cy;
+        var wgt = exp(-cy * h);
+        if (abs(dy) > 1e-4) {
+            wgt *= (1.0 - exp(-dy * h)) / (dy * h);
+        }
+        d_eff = dist * clamp(wgt, 0.0, 4.0);
+    }
     let span = max(g.fog_range.y - g.fog_range.x, 1e-3);
-    let fog = clamp((dist - g.fog_range.x) / span, 0.0, 1.0);
+    let fog = clamp((d_eff - g.fog_range.x) / span, 0.0, 1.0);
+    var fog_col = g.fog_color.rgb;
+    if (g.fog_range.z > 0.5) {
+        fog_col = atmosphere_sky(normalize(to_frag), normalize(-g.light.xyz));
+    }
 
     // Linear HDR. exposure + ACES are applied by the bloom composite pass,
     // which also adds the bloom spill before tonemapping.
-    let rgb = mix(lit, g.fog_color.rgb, fog);
+    let rgb = mix(lit, fog_col, fog);
     if (cut <= -1.5 && mat_id != 6) {
         alpha = in.color.a * tex.a * in.vcolor.a;
     }
