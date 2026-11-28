@@ -4434,7 +4434,18 @@ mod tests {
             .filter(|w| w.scale == Some([0.0, 0.0, 0.0]))
             .count();
         assert_eq!(parked, 3);
-        assert!(!g.doc.declared_walkers.is_empty());
+        // Pinned slots only exist for bodies that are mounted (CI has no
+        // Synty GLBs). Same rule as `the_doc_carries_the_rich_picture`.
+        for c in &g.spec.characters {
+            let path = body_glb(&c.body);
+            if glb_ready(&path) {
+                assert!(
+                    g.doc.declared_walkers.iter().any(|d| d == &path),
+                    "body {} not pinned",
+                    path
+                );
+            }
+        }
     }
 
     #[test]

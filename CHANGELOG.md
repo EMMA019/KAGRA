@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Font subset: add 土 / 楽 / 邪 from the forest kits' Japanese comments
+  (``tools/subset_fonts.py``). Forest Obby roster test pins
+  ``declared_walkers`` only when the Synty bodies are mounted (CI has
+  no those GLBs). Alpha-vs-additive point smoke test uses a larger
+  mid-grey puff on the camera target so lavapipe still sees both the
+  darken and the additive lift.
+
 - **Diamond Days: talks on event squares, faces on the year's turn.** An event square can be a talk: a player (anyone, a pitcher, a third-year or a first-year) says something and the coach answers with one of two choices, each with its own effect on him or on the club (`choices` and `who` in the happenings JSON; five original talks ship). The talk shows his face big over a speech box. Graduation and new members are two cards with the players' faces.
 
 - **Android plays Diamond Days.** Native shells now keep a kit's run (`KitHost::save_json`) on the device: the session writes it once a second when it changes and when the app goes to the background, under `kit-<genre>.json` in the save root, and hands it back as `save` on the next launch (the web page keeps doing this itself with `page.save`). A new C call `kagra_shared_set_lang` (JNI `KagraNative.setLang`) passes the device language; both Android activities call it after loading a game. Diamond Days draws its own title (with where a kept run stopped), pause and three-years record cards when the host has no HTML menu.
