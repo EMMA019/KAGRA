@@ -6179,9 +6179,12 @@ mod tests {
             let mut doc = fx_test_doc();
             doc.points.push(crate::strokes::PointCloud {
                 id: "smoke".into(),
-                positions: vec![[0.0, 0.45, 0.0]],
-                color: [90, 90, 90, 255],
-                size: 0.5,
+                // Dead on the camera target so lavapipe still covers a
+                // handful of pixels; a 0.5 m puff at y=0.45 was only 5
+                // units darker than the field in CI.
+                positions: vec![[0.0, 0.0, 0.0]],
+                color: [16, 16, 16, 255],
+                size: 1.2,
                 blend,
                 ..crate::strokes::PointCloud::default()
             });
@@ -6193,14 +6196,15 @@ mod tests {
         let alpha = renderer
             .render_world_doc(&smoke_doc(crate::strokes::PointBlend::Alpha))
             .expect("alpha");
-        // Same dark sprite, two outcomes inside the sprite's window: alpha
-        // pulls the bright field DOWN toward the smoke colour somewhere,
-        // additive pushes it UP somewhere. (Compared per-pixel against the
-        // bare frame, so the sky's own gradient cannot fake either.)
+        // Same dark sprite, two outcomes: alpha pulls the bright field DOWN
+        // toward the smoke colour somewhere, additive pushes it UP somewhere.
+        // Compared per-pixel against the bare frame, so the sky's own
+        // gradient cannot fake either. Search the whole frame — lavapipe's
+        // point raster can sit a few pixels off the optical centre.
         let extreme = |img: &[u8], want_dark: bool| -> i32 {
             let mut best = 0i32;
-            for y in 15..75u32 {
-                for x in 50..110u32 {
+            for y in 2..88u32 {
+                for x in 2..158u32 {
                     let a = pixel_of(img, 160, x, y)[0] as i32;
                     let b = pixel_of(&bare, 160, x, y)[0] as i32;
                     let dev = if want_dark { b - a } else { a - b };
