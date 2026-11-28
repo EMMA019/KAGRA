@@ -6181,9 +6181,13 @@ mod tests {
                 id: "smoke".into(),
                 // Dead on the camera target so lavapipe still covers a
                 // handful of pixels; a 0.5 m puff at y=0.45 was only 5
-                // units darker than the field in CI.
+                // units darker than the field in CI. Keep the original
+                // mid-grey: darker than the sky (alpha occludes) but
+                // still bright enough that One/One add lifts the field
+                // after the sRGB encode. Near-black ([16,16,16]) would
+                // pass alpha and fail additive (~2 codes of lift).
                 positions: vec![[0.0, 0.0, 0.0]],
-                color: [16, 16, 16, 255],
+                color: [90, 90, 90, 255],
                 size: 1.2,
                 blend,
                 ..crate::strokes::PointCloud::default()
