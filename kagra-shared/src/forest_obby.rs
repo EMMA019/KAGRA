@@ -4434,7 +4434,18 @@ mod tests {
             .filter(|w| w.scale == Some([0.0, 0.0, 0.0]))
             .count();
         assert_eq!(parked, 3);
-        assert!(!g.doc.declared_walkers.is_empty());
+        // Declared walker slots exist only for mounted bodies (CI may
+        // not have the Synty GLBs). When they are present, they stay
+        // pinned through the title → run transition.
+        for c in &g.spec.characters {
+            let path = body_glb(&c.body);
+            if glb_ready(&path) {
+                assert!(
+                    g.doc.declared_walkers.iter().any(|d| d == &path),
+                    "body {path} not pinned"
+                );
+            }
+        }
     }
 
     #[test]
