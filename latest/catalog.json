@@ -144,6 +144,17 @@
       "icon": "games/python_game/icon.png"
     },
     {
+      "slug": "forest_fps_dark",
+      "title": "Forest FPS: DARK",
+      "version": "0.1.0",
+      "browser": true,
+      "genre": "forest_fps_dark",
+      "entry": "examples/forest_fps_dark_minimal.py",
+      "world": "kagra-shared/tests/fixtures/forest_fps_dark_world.json",
+      "href": "play.html?game=forest_fps_dark",
+      "icon": "games/forest_fps_dark/icon.png"
+    },
+    {
       "slug": "hop_beat",
       "title": "Hop Beat",
       "version": "0.1.0",

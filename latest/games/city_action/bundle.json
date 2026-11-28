@@ -8,7 +8,7 @@
     {
       "path": "world.json",
       "url": "games/city_action/world.json",
-      "v": "7ec27d463a"
+      "v": "01cd8e9ff7"
     },
     {
       "path": "kagra_game.json",
@@ -101,6 +101,11 @@
       "v": "5d7d10947f"
     },
     {
+      "path": "assets/models/kenney/blaster-kit/blaster-a.glb",
+      "url": "assets/models/kenney/blaster-kit/blaster-a.glb",
+      "v": "c3f5503c0b"
+    },
+    {
       "path": "assets/textures/city_action/magic_atlas.png",
       "url": "assets/textures/city_action/magic_atlas.png",
       "v": "41fb69f1b9"
@@ -118,9 +123,10 @@
       "look": [
         "harlem",
         "bg",
-        "companions"
+        "arena",
+        "fps"
       ]
     }
   },
-  "build": "7b18f8d579a5"
+  "build": "35ec6c811433"
 }

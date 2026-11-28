@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="robots" content="noindex" />
-  <meta name="kagra-build-id" content="7b18f8d579a5" />
+  <meta name="kagra-build-id" content="35ec6c811433" />
   <title>KAGRA</title>
   <style>
     :root { color-scheme: dark; }
@@ -359,13 +359,13 @@
     </div>
     <div id="update" hidden><span data-i18n="update.hint">新しいバージョンがあります</span> <button id="updateGo" type="button" data-i18n="update.reload">更新</button></div>
   </div>
-  <script src="./i18n.js?v=7b18f8d579a5"></script>
-  <script src="./quality.js?v=7b18f8d579a5"></script>
-  <script src="./portal.js?v=7b18f8d579a5"></script>
+  <script src="./i18n.js?v=35ec6c811433"></script>
+  <script src="./quality.js?v=35ec6c811433"></script>
+  <script src="./portal.js?v=35ec6c811433"></script>
   <!-- META hook 1/4: wallet, unlocks, daily run (docs/meta_core.md) -->
-  <script src="./meta.js?v=7b18f8d579a5"></script>
+  <script src="./meta.js?v=35ec6c811433"></script>
   <script type="module">
-    import init, { WasmSession, sharedVersion } from "./pkg/kagra_shared.js?v=7b18f8d579a5";
+    import init, { WasmSession, sharedVersion } from "./pkg/kagra_shared.js?v=35ec6c811433";
 
     const boot = document.getElementById("boot");
     const overlay = document.getElementById("overlay");
@@ -1744,7 +1744,14 @@
       }
       if (!autoPaused) return;
       autoPaused = false;
-      if (session.resumeRun && hopPhase() === "pause") session.resumeRun();
+      // No phase re-check on the lift: autoPaused already says the
+      // kit was running when the tab hid and this page paused it,
+      // and resumeRun is a no-op for a kit that is not paused.
+      // Gating the lift on the reported phase string ("pause")
+      // froze kits whose state reports their own phase instead of
+      // the flow's: the tab returned, the page looked alive, and
+      // the run never stepped again (forest_fps, 2026-11-25).
+      if (session.resumeRun) session.resumeRun();
     };
     document.addEventListener("visibilitychange", () => {
       // A hidden page may never see the lift (app switch,
@@ -1837,27 +1844,45 @@
     let recovering = false;
     let renderStrikes = 0;
     let lastRecoverAt = 0;
+    // A wedged GPU can leave an attach promise unsettled forever, so
+    // every recovery attach races a timeout: a rebuild always ends —
+    // in a working renderer, in the WebGL2 retry below, or in a
+    // visible error — never in a silently frozen page.
+    const attachOrTimeout = (backend) => Promise.race([
+      attachBackend(backend),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("graphics attach timed out")), 8000)),
+    ]);
     // Rebuild the renderer on the canvas as it stands (a restored
     // graphics context, a lost device): the dead renderer drops
     // first so its stale GPU objects cannot collide with the new
     // device's, then a fresh attach re-uploads everything (the mesh
-    // parse cache keeps that cheap). The frame loop pauses while
-    // `recovering` is set and this restarts it, the same choreography
-    // as the blank-WebGPU fallback below. The sim state is never
+    // parse cache keeps that cheap). The frame loop keeps running
+    // while `recovering` is set (it reschedules itself and keeps
+    // polling the phase), so a recovery can no longer freeze the
+    // title screen or the start button. The sim state is never
     // touched: the run continues where it was.
     graphicsRecover = () => {
       if (recovering) return;
       recovering = true;
       rendering = false;
       try { if (session.detachRenderer) session.detachRenderer(); } catch {}
-      attachBackend(activeBackend).then(() => {
+      attachOrTimeout(activeBackend).then(() => {
         rendering = session.hasRenderer();
         recovering = false;
         if (boot.classList.contains("err")) { boot.className = ""; boot.style.display = "none"; }
-        requestAnimationFrame(loop);
       }).catch((err) => {
-        recovering = false;
-        fail(t("err.fallback", { err: errText(err) }));
+        console.warn("kagra: graphics recovery failed, retrying on WebGL2", err);
+        const next = document.createElement("canvas");
+        next.id = "c";
+        canvas.replaceWith(next);
+        canvas = next;
+        attachOrTimeout("gl").then(() => {
+          rendering = session.hasRenderer();
+          recovering = false;
+        }).catch((err2) => {
+          recovering = false;
+          fail(t("err.fallback", { err: errText(err2) }));
+        });
       });
     };
     // Dynamic quality: a running average of the frame gap. Over 26 ms
@@ -2018,6 +2043,21 @@
     };
     const frame = () => {
       looping = true;
+      // Schedule the next frame first, and poll the phase before
+      // anything that can fault: the poll is what lifts the title
+      // overlay when a run starts, so a wedged renderer or a stuck
+      // recovery must never be able to starve it. (A recovery used
+      // to own the loop's restart; if its attach never settled, the
+      // page froze on the title with a dead start button and no
+      // error — the loop now cannot die that way.)
+      requestAnimationFrame(loop);
+      try {
+        const next = readPhase();
+        if (next !== phase) showPhase(next);
+      } catch {}
+      // The portal's pause state, mirrored while frames run: the
+      // return path tells a hide-imposed pause from the player's own.
+      if (portalPage) portalPausedSeen = !!portalPage.paused;
       if (recovering) return;
       adapt(performance.now());
       watchFrame(performance.now());
@@ -2072,27 +2112,17 @@
           next.id = "c";
           canvas.replaceWith(next);
           canvas = next;
-          attachBackend("gl").then(() => {
+          attachOrTimeout("gl").then(() => {
             rendering = true;
             recovering = false;
-            requestAnimationFrame(loop);
           }).catch((err) => {
+            recovering = false;
             fail(t("err.fallback", { err }));
           });
           return;
         }
         checkSize();
       }
-      try {
-        const next = readPhase();
-        if (next !== phase) showPhase(next);
-      } catch {}
-      // The portal's pause state, mirrored while frames run: the
-      // return path tells a hide-imposed pause from the player's own.
-      if (portalPage) portalPausedSeen = !!portalPage.paused;
-      // While a rebuild is in flight the recovery restarts the loop
-      // itself; scheduling here too would run two loops.
-      if (!recovering) requestAnimationFrame(loop);
     };
     loop();
   </script>
