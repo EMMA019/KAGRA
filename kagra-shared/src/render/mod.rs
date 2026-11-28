@@ -74,7 +74,7 @@ struct Globals {
 
 /// インスタンスごとの頂点属性（location 2..7, 9..11）。
 #[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct InstanceRaw {
     model: [[f32; 4]; 4],
     color: [f32; 4],
@@ -112,6 +112,8 @@ struct GpuMesh {
     mtoon3: [f32; 4],
     mtoon4: [f32; 4],
     alpha_cut: f32,
+    /// Opt-in alpha-tested shadow casting (see `MeshData::shadow_alpha`).
+    shadow_alpha: bool,
     double_sided: bool,
     has_normal: bool,
     normal_scale: f32,
@@ -246,6 +248,20 @@ pub struct Renderer {
     pipeline_sky: wgpu::RenderPipeline,
     /// MToon アウトライン（backface push-out、カリング Front）。
     pipeline_outline: wgpu::RenderPipeline,
+    /// Clear-water pass (opt-in `Scene3D::water_clear`): fs_main with
+    /// depth write off, drawn after the opaque scene and its depth
+    /// pass, sampling the opaque eye depth via group 3 binding 2 for
+    /// the fade. (WebGPU's baseline maxBindGroups is 4, so the depth
+    /// texture rides inside the env group; there is no group 4.)
+    pipeline_water: wgpu::RenderPipeline,
+    /// 1×1 stand-in for group 3 binding 2 inside `env_bind`, so
+    /// fs_main's static depth declaration always has a valid texture.
+    /// The water pass swaps in `env_depth_bind` with the real view.
+    _scene_depth_dummy_tex: wgpu::Texture,
+    /// Combined env+depth bind (group 3) over
+    /// `post.scene_depth_view()`; the post graph recreates that
+    /// texture on resize, so the bind is keyed by size.
+    env_depth_bind: Option<(u32, u32, wgpu::BindGroup)>,
     /// Depth-only sun map. One pipeline per cascade entry (`vs_shadow`, `_1`, `_2`).
     pipeline_shadow: [wgpu::RenderPipeline; 3],
     /// Double-sided casters. Same entries, cull off.
@@ -253,6 +269,12 @@ pub struct Renderer {
     /// Same draws, plus a color target so PCSS can read device z.
     pipeline_shadow_pcss: [wgpu::RenderPipeline; 3],
     pipeline_shadow_pcss_nocull: [wgpu::RenderPipeline; 3],
+    /// Alpha-tested casters (`vs_shadow_a*` + a discarding fragment):
+    /// only meshes that opted in via `MeshData::shadow_alpha` draw here.
+    pipeline_shadow_alpha: [wgpu::RenderPipeline; 3],
+    pipeline_shadow_alpha_nocull: [wgpu::RenderPipeline; 3],
+    pipeline_shadow_pcss_alpha: [wgpu::RenderPipeline; 3],
+    pipeline_shadow_pcss_alpha_nocull: [wgpu::RenderPipeline; 3],
     globals_buf: wgpu::Buffer,
     globals_bind: wgpu::BindGroup,
     _shadow_tex: wgpu::Texture,
@@ -262,6 +284,16 @@ pub struct Renderer {
     shadow_bind: wgpu::BindGroup,
     inst_buf: wgpu::Buffer,
     inst_capacity: usize,
+    /// G7 static supply, renderer half: the converted `InstanceRaw`
+    /// run of the previous cache-keyed batch (the wind-grass batch —
+    /// key, mesh, sway bits, raws), reused while all three match, and
+    /// the last frame's full raw run plus how much of `inst_buf` it
+    /// validly fills, so a frame whose instances are byte-identical
+    /// to the previous one skips the upload entirely. Both are pure
+    /// optimisations: any mismatch falls back to convert + upload.
+    grass_raw_cache: Option<(u64, u32, u32, Vec<InstanceRaw>)>,
+    last_inst_raw: Vec<InstanceRaw>,
+    inst_valid_len: usize,
     meshes: Vec<GpuMesh>,
     albedo_layout: wgpu::BindGroupLayout,
     /// Kept alive for the default 1×1 bind group. Per-mesh samplers live on `GpuMesh`.
@@ -279,6 +311,12 @@ pub struct Renderer {
     _orm_default: wgpu::Texture,
     _orm_view: wgpu::TextureView,
     env_tex: wgpu::Texture,
+    /// Group-3 layout: env map (0), env sampler (1), scene depth (2).
+    env_layout: wgpu::BindGroupLayout,
+    /// View over `env_tex`, kept to build the combined env+depth bind.
+    env_view: wgpu::TextureView,
+    /// Sampler paired with `env_view` in every group-3 bind.
+    env_sampler: wgpu::Sampler,
     env_bind: wgpu::BindGroup,
     /// Seconds for shader env.z (water scroll). Frame accum, not Instant (wasm).
     elapsed: f32,
@@ -1051,6 +1089,19 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // Scene depth for the clear-water fade (textureLoad
+                // only, so no filtering). Inside this group because
+                // WebGPU's baseline maxBindGroups is 4.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let env_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -1066,6 +1117,25 @@ impl Renderer {
         let env_px = vec![128u8; 64 * 64 * 4];
         let env_tex = create_linear_texture(&device, &queue, 64, 64, &env_px);
         let env_view = env_tex.create_view(&Default::default());
+        // Binding 2 of `env_bind` is a 1x1 dummy: passes that run no
+        // water never read the scene depth, but fs_main declares it
+        // statically, so the slot must hold a valid texture. The water
+        // pass binds `env_depth_bind` (real depth view) instead.
+        let scene_depth_dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("kagra-shared scene depth dummy"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let scene_depth_dummy_view = scene_depth_dummy_tex.create_view(&Default::default());
         let env_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("kagra-shared env bind"),
             layout: &env_layout,
@@ -1077,6 +1147,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&env_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&scene_depth_dummy_view),
                 },
             ],
         });
@@ -1350,6 +1424,41 @@ impl Renderer {
             cache: None,
         });
 
+        // Clear water: fs_main again, but alpha-blended over the
+        // finished opaque frame and depth-tested without writing, so
+        // the bed and banks stay the depth authority. No cull: a
+        // stream plane can be authored either winding.
+        let pipeline_water = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("kagra-shared water pipeline"),
+            layout: Some(&layout3d),
+            vertex: wgpu::VertexState {
+                module: &shader3d,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &vertex_buffers,
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader3d,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &hdr_target,
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let raw_target = [Some(wgpu::ColorTargetState {
             format: wgpu::TextureFormat::Rgba16Float,
             blend: None,
@@ -1371,14 +1480,29 @@ impl Renderer {
             },
         };
         let shadow_vs = ["vs_shadow", "vs_shadow_1", "vs_shadow_2"];
+        // Alpha-tested variants: same passes, but the vertex stage also
+        // carries uv + the alpha sentinel and a fragment stage discards
+        // on the albedo's alpha. Only opted-in meshes ever draw here.
+        let shadow_vs_alpha = ["vs_shadow_a", "vs_shadow_a1", "vs_shadow_a2"];
+        let no_targets: &[Option<wgpu::ColorTargetState>] = &[];
         let mut depth_only = Vec::with_capacity(3);
         let mut depth_nocull = Vec::with_capacity(3);
         let mut with_raw = Vec::with_capacity(3);
         let mut raw_nocull = Vec::with_capacity(3);
-        for entry in shadow_vs {
+        let mut depth_alpha = Vec::with_capacity(3);
+        let mut depth_alpha_nocull = Vec::with_capacity(3);
+        let mut raw_alpha = Vec::with_capacity(3);
+        let mut raw_alpha_nocull = Vec::with_capacity(3);
+        for (entry, entry_alpha) in shadow_vs.into_iter().zip(shadow_vs_alpha) {
             let vertex = wgpu::VertexState {
                 module: &shader3d,
                 entry_point: Some(entry),
+                compilation_options: Default::default(),
+                buffers: &vertex_buffers,
+            };
+            let vertex_alpha = wgpu::VertexState {
+                module: &shader3d,
+                entry_point: Some(entry_alpha),
                 compilation_options: Default::default(),
                 buffers: &vertex_buffers,
             };
@@ -1393,6 +1517,19 @@ impl Renderer {
             let raw_fs = wgpu::FragmentState {
                 module: &shader3d,
                 entry_point: Some("fs_shadow_depth"),
+                compilation_options: Default::default(),
+                targets: &raw_target,
+            };
+            // Discard-only fragment: no color targets on the depth pass.
+            let cut_fs = wgpu::FragmentState {
+                module: &shader3d,
+                entry_point: Some("fs_shadow_cut"),
+                compilation_options: Default::default(),
+                targets: no_targets,
+            };
+            let raw_cut_fs = wgpu::FragmentState {
+                module: &shader3d,
+                entry_point: Some("fs_shadow_depth_cut"),
                 compilation_options: Default::default(),
                 targets: &raw_target,
             };
@@ -1448,6 +1585,58 @@ impl Renderer {
                     cache: None,
                 }),
             );
+            depth_alpha.push(
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("kagra-shared shadow alpha pipeline"),
+                    layout: Some(&layout_shadow),
+                    vertex: vertex_alpha.clone(),
+                    fragment: Some(cut_fs.clone()),
+                    primitive: culled,
+                    depth_stencil: Some(shadow_depth.clone()),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                }),
+            );
+            depth_alpha_nocull.push(device.create_render_pipeline(
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("kagra-shared shadow alpha pipeline nocull"),
+                    layout: Some(&layout_shadow),
+                    vertex: vertex_alpha.clone(),
+                    fragment: Some(cut_fs),
+                    primitive: open,
+                    depth_stencil: Some(shadow_depth.clone()),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                },
+            ));
+            raw_alpha.push(
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("kagra-shared shadow raw alpha pipeline"),
+                    layout: Some(&layout_shadow),
+                    vertex: vertex_alpha.clone(),
+                    fragment: Some(raw_cut_fs.clone()),
+                    primitive: culled,
+                    depth_stencil: Some(shadow_depth.clone()),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                }),
+            );
+            raw_alpha_nocull.push(
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("kagra-shared shadow raw alpha pipeline nocull"),
+                    layout: Some(&layout_shadow),
+                    vertex: vertex_alpha,
+                    fragment: Some(raw_cut_fs),
+                    primitive: open,
+                    depth_stencil: Some(shadow_depth.clone()),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                }),
+            );
         }
         let pipeline_shadow: [wgpu::RenderPipeline; 3] = depth_only
             .try_into()
@@ -1461,6 +1650,18 @@ impl Renderer {
         let pipeline_shadow_pcss_nocull: [wgpu::RenderPipeline; 3] = raw_nocull
             .try_into()
             .unwrap_or_else(|_| unreachable!("three nocull pcss pipelines"));
+        let pipeline_shadow_alpha: [wgpu::RenderPipeline; 3] = depth_alpha
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("three alpha shadow pipelines"));
+        let pipeline_shadow_alpha_nocull: [wgpu::RenderPipeline; 3] = depth_alpha_nocull
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("three nocull alpha shadow pipelines"));
+        let pipeline_shadow_pcss_alpha: [wgpu::RenderPipeline; 3] = raw_alpha
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("three pcss alpha pipelines"));
+        let pipeline_shadow_pcss_alpha_nocull: [wgpu::RenderPipeline; 3] = raw_alpha_nocull
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("three nocull pcss alpha pipelines"));
 
         let inst_capacity = 256;
         let inst_buf = create_instance_buffer(&device, inst_capacity);
@@ -1492,10 +1693,17 @@ impl Renderer {
             pipeline_nocull,
             pipeline_sky,
             pipeline_outline,
+            pipeline_water,
+            _scene_depth_dummy_tex: scene_depth_dummy_tex,
+            env_depth_bind: None,
             pipeline_shadow,
             pipeline_shadow_nocull,
             pipeline_shadow_pcss,
             pipeline_shadow_pcss_nocull,
+            pipeline_shadow_alpha,
+            pipeline_shadow_alpha_nocull,
+            pipeline_shadow_pcss_alpha,
+            pipeline_shadow_pcss_alpha_nocull,
             globals_buf,
             globals_bind,
             _shadow_tex: shadow_tex,
@@ -1505,6 +1713,9 @@ impl Renderer {
             shadow_bind,
             inst_buf,
             inst_capacity,
+            grass_raw_cache: None,
+            last_inst_raw: Vec::new(),
+            inst_valid_len: 0,
             meshes: Vec::new(),
             albedo_layout,
             _albedo_sampler: albedo_sampler,
@@ -1519,6 +1730,9 @@ impl Renderer {
             _orm_default: orm_default,
             _orm_view: orm_view,
             env_tex,
+            env_layout,
+            env_view,
+            env_sampler,
             env_bind,
             elapsed: 0.0,
             bloom,
@@ -1562,7 +1776,7 @@ impl Renderer {
             a.as_ref()
                 .is_some_and(|alb| alb.width > 0 && alb.height > 0 && !alb.rgba.is_empty())
         };
-        let has_any = mesh.albedo_ktx.is_some()
+        let has_any = !mesh.albedo_ktx.is_empty()
             || tex_ok(&mesh.albedo)
             || tex_ok(&mesh.matcap)
             || tex_ok(&mesh.normal)
@@ -1716,6 +1930,7 @@ impl Renderer {
             mtoon3,
             mtoon4,
             alpha_cut: mesh.alpha_cut,
+            shadow_alpha: mesh.shadow_alpha,
             double_sided: mesh.double_sided,
             has_normal: tex_ok(&mesh.normal),
             normal_scale: mesh.normal_scale.unwrap_or(1.0),
@@ -1872,6 +2087,9 @@ impl Renderer {
         // スライス位置でずらす。
         // (mesh, byte_offset, instance_count, is_sky, casts_shadow)
         let mut draws: Vec<(usize, u64, u32, bool, bool)> = Vec::new();
+        // Parallel to `draws`: the batch's material is water. Only
+        // consulted when the scene opts into clear water.
+        let mut draw_is_water: Vec<bool> = Vec::new();
         let low_tier = self.picture_tier == "low";
         if let Some(scene) = world {
             let mut raw: Vec<InstanceRaw> = Vec::with_capacity(scene.instance_count());
@@ -1884,11 +2102,41 @@ impl Renderer {
                     (raw.len() * std::mem::size_of::<InstanceRaw>()) as wgpu::BufferAddress;
                 let mat0 = batch.instances[0].material;
                 let is_sky = mat0 == crate::scene3d::Material::Sky;
-                let casts_shadow = !is_sky && mat0 != crate::scene3d::Material::Water;
-                for inst in &batch.instances {
-                    let gpu = self.meshes.get(mesh);
-                    let (mtoon, mtoon2, mtoon3, mtoon4) =
-                        if inst.material == crate::scene3d::Material::Toon {
+                // Grass blades never cast: a blade's shadow is sub-texel
+                // at garden scale, the shadow vertex entries do not sway
+                // (the shadow would lag the bent blade), and one less
+                // 60k-instance pass through the sun map is real money.
+                let casts_shadow = !is_sky
+                    && mat0 != crate::scene3d::Material::Water
+                    && mat0 != crate::scene3d::Material::GrassBlade;
+                // G7 static supply: a cache-keyed grass batch whose
+                // key, mesh, sway and count all match the stored
+                // conversion reuses it verbatim — the conversion is a
+                // pure function of those four (the grass mesh carries
+                // no maps, no mtoon and a fixed alpha cut, so nothing
+                // else in the per-instance path can vary). Any other
+                // batch converts as it always did.
+                let grass_hit = batch.cache_key != 0
+                    && mat0 == crate::scene3d::Material::GrassBlade
+                    && self
+                        .grass_raw_cache
+                        .as_ref()
+                        .is_some_and(|(k, m, s, raws)| {
+                            *k == batch.cache_key
+                                && *m == batch.mesh.0
+                                && *s == scene.grass_sway.to_bits()
+                                && raws.len() == batch.instances.len()
+                        });
+                if grass_hit {
+                    let raws = &self.grass_raw_cache.as_ref().expect("hit checked").3;
+                    raw.extend_from_slice(raws);
+                } else {
+                    let raw_start = raw.len();
+                    for inst in &batch.instances {
+                        let gpu = self.meshes.get(mesh);
+                        let (mtoon, mtoon2, mtoon3, mtoon4) = if inst.material
+                            == crate::scene3d::Material::Toon
+                        {
                             match gpu {
                                 Some(g) => (g.mtoon, g.mtoon2, g.mtoon3, g.mtoon4),
                                 None => ([0.55, 0.50, 0.52, 0.85], [0.0; 4], [0.0; 4], [0.0; 4]),
@@ -1925,27 +2173,51 @@ impl Renderer {
                                 [inst.metallic, inst.roughness, em_strength, n_w],
                             )
                         };
-                    let alpha_cut = gpu.map(|g| g.alpha_cut).unwrap_or(0.0);
-                    let (coat, coat_rough) = if inst.clearcoat > 0.0 {
-                        (inst.clearcoat, inst.clearcoat_roughness)
-                    } else {
-                        gpu.map(|g| (g.clearcoat, g.clearcoat_roughness))
-                            .unwrap_or((0.0, 0.0))
-                    };
-                    raw.push(InstanceRaw {
-                        model: inst.model.to_cols_array_2d(),
-                        // Author bytes are sRGB. Lighting stays linear on every target.
-                        color: color_space::srgb_u8_to_linear(inst.color),
-                        material: inst.material as u8 as f32,
-                        // location 7: material id, clearcoat, clearcoat roughness.
-                        _pad: [coat, coat_rough, 0.0],
-                        mtoon,
-                        mtoon2,
-                        mtoon3,
-                        mtoon4,
-                        alpha_cut,
-                        _pad_cut: [0.0; 3],
-                    });
+                        let alpha_cut = gpu.map(|g| g.alpha_cut).unwrap_or(0.0);
+                        let (coat, coat_rough) = if inst.clearcoat > 0.0 {
+                            (inst.clearcoat, inst.clearcoat_roughness)
+                        } else {
+                            gpu.map(|g| (g.clearcoat, g.clearcoat_roughness))
+                                .unwrap_or((0.0, 0.0))
+                        };
+                        // Location 7 w: the clear-water fade distance for
+                        // water instances in an opted-in scene; the wind
+                        // sway amplitude for grass-blade instances. Each
+                        // material reads only its own meaning and 0 keeps
+                        // both the legacy water shading and still air
+                        // bit-identical everywhere else.
+                        let water_fade = if scene.water_clear
+                            && inst.material == crate::scene3d::Material::Water
+                        {
+                            scene.water_fade
+                        } else if inst.material == crate::scene3d::Material::GrassBlade {
+                            scene.grass_sway
+                        } else {
+                            0.0
+                        };
+                        raw.push(InstanceRaw {
+                            model: inst.model.to_cols_array_2d(),
+                            // Author bytes are sRGB. Lighting stays linear on every target.
+                            color: color_space::srgb_u8_to_linear(inst.color),
+                            material: inst.material as u8 as f32,
+                            // location 7: material id, clearcoat, clearcoat roughness.
+                            _pad: [coat, coat_rough, water_fade],
+                            mtoon,
+                            mtoon2,
+                            mtoon3,
+                            mtoon4,
+                            alpha_cut,
+                            _pad_cut: [0.0; 3],
+                        });
+                    }
+                    if batch.cache_key != 0 && mat0 == crate::scene3d::Material::GrassBlade {
+                        self.grass_raw_cache = Some((
+                            batch.cache_key,
+                            batch.mesh.0,
+                            scene.grass_sway.to_bits(),
+                            raw[raw_start..].to_vec(),
+                        ));
+                    }
                 }
                 draws.push((
                     mesh,
@@ -1954,13 +2226,31 @@ impl Renderer {
                     is_sky,
                     casts_shadow,
                 ));
+                draw_is_water.push(mat0 == crate::scene3d::Material::Water);
             }
             if !raw.is_empty() {
                 self.ensure_instance_capacity(raw.len());
-                self.queue
-                    .write_buffer(&self.inst_buf, 0, bytemuck::cast_slice(&raw));
+                // A frame whose instance run is byte-identical to
+                // the one the buffer already holds (a static scene —
+                // the garden between leaf-fall updates, any showcase
+                // orbit) skips the upload: the bytes are already
+                // there. `inst_valid_len` is zeroed whenever the
+                // buffer is recreated, so this can never skip into a
+                // fresh buffer.
+                let identical = raw == self.last_inst_raw && self.inst_valid_len == raw.len();
+                if !identical {
+                    self.queue
+                        .write_buffer(&self.inst_buf, 0, bytemuck::cast_slice(&raw));
+                    self.inst_valid_len = raw.len();
+                }
+                self.last_inst_raw = raw;
             }
-            let depth_span = if direct && want_ssao {
+            // Clear water on the direct path also reads the depth
+            // texture, so it needs the same 0..1 packing SSAO uses
+            // (fs_depth and the water branch agree via cascade.z).
+            let depth_span = if direct
+                && (want_ssao || (scene.water_clear && draw_is_water.iter().any(|w| *w)))
+            {
                 post::AO_DEPTH_SPAN
             } else {
                 0.0
@@ -1973,6 +2263,11 @@ impl Renderer {
             stroke_lines = lines;
             drew_scene = true;
         }
+        // Clear water runs only when the scene opted in AND a water
+        // batch actually drew; every other frame keeps the historical
+        // single-pass order untouched.
+        let water_active =
+            drew_scene && world.is_some_and(|s| s.water_clear) && draw_is_water.iter().any(|w| *w);
 
         let clear_bytes = world.map(|s| s.clear).unwrap_or(hud.clear);
         let (exposure, tonemap, tonemap_code) = match world {
@@ -2112,6 +2407,9 @@ impl Renderer {
             if !draws.is_empty() {
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(2, &self.shadow_bind, &[]);
+                // Group 3 binding 2 (scene depth) holds the dummy in
+                // `env_bind`; only the water pass reads it, with the
+                // real depth view bound there instead.
                 pass.set_bind_group(3, &self.env_bind, &[]);
                 // 空を先に。深度を書かないので、このあと地面が上に乗る。
                 pass.set_pipeline(&self.pipeline_sky);
@@ -2130,8 +2428,10 @@ impl Renderer {
                     pass.set_index_buffer(m.ibuf.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..m.index_count, 0, 0..*count);
                 }
-                for (mesh, offset, count, is_sky, _cast) in &draws {
-                    if *is_sky {
+                for ((mesh, offset, count, is_sky, _cast), is_water) in
+                    draws.iter().zip(draw_is_water.iter())
+                {
+                    if *is_sky || (water_active && *is_water) {
                         continue;
                     }
                     let m = &self.meshes[*mesh];
@@ -2172,13 +2472,21 @@ impl Renderer {
                     pass.draw_indexed(0..m.index_count, 0, 0..*count);
                 }
             }
-            self.strokes.draw(&mut pass, stroke_points, stroke_lines);
+            // Clear water defers the point/line strokes to its own
+            // pass, so floating particles (the garden's maple leaves)
+            // land ON the blended surface instead of under it.
+            if !water_active {
+                self.strokes.draw(&mut pass, stroke_points, stroke_lines);
+            }
         }
         // Depth color for SSAO / DOF / motion. The color target blends, so
         // device depth cannot live in its alpha. Load the depth buffer the
         // color pass just wrote; do not clear it. HDR stores meters. The
         // direct SSAO path stores eye/AO_DEPTH_SPAN in this unorm target.
-        if drew_scene && self.post.needs_depth() && (!direct || want_ssao) {
+        if drew_scene
+            && (self.post.needs_depth() || water_active)
+            && (!direct || want_ssao || water_active)
+        {
             let depth_far = world.map(|s| s.camera.far).unwrap_or(1000.0).max(1.0) as f64;
             let depth_color = self.post.scene_depth_view();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2214,7 +2522,15 @@ impl Renderer {
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(2, &self.shadow_bind, &[]);
                 pass.set_bind_group(3, &self.env_bind, &[]);
-                for (mesh, offset, count, _is_sky, _cast) in &draws {
+                for ((mesh, offset, count, _is_sky, _cast), is_water) in
+                    draws.iter().zip(draw_is_water.iter())
+                {
+                    // Clear water reads this texture as "what is under
+                    // the surface": its own draws stay out, so the bed
+                    // and banks are the depth the fade measures.
+                    if water_active && *is_water {
+                        continue;
+                    }
                     let m = &self.meshes[*mesh];
                     pass.set_bind_group(
                         1,
@@ -2227,6 +2543,97 @@ impl Renderer {
                     pass.draw_indexed(0..m.index_count, 0, 0..*count);
                 }
             }
+        }
+        // Clear-water pass: blend the water draws over the finished
+        // opaque frame. The depth texture above holds the opaque
+        // scene only, so the shader's column measurement is the bed
+        // depth under the surface. Strokes deferred from pass 1 land
+        // here, on top of the water.
+        if water_active {
+            let stale = match &self.env_depth_bind {
+                Some((w, h, _)) => *w != self.width || *h != self.height,
+                None => true,
+            };
+            if stale {
+                let depth_view = self.post.scene_depth_view().clone();
+                let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("kagra-shared env+depth bind"),
+                    layout: &self.env_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&self.env_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.env_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(&depth_view),
+                        },
+                    ],
+                });
+                self.env_depth_bind = Some((self.width, self.height, bind));
+            }
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("kagra-shared water pass"),
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: frame_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: emit_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                ],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.pipeline_water);
+            pass.set_bind_group(0, &self.globals_bind, &[]);
+            pass.set_bind_group(2, &self.shadow_bind, &[]);
+            if let Some((_, _, bind)) = &self.env_depth_bind {
+                pass.set_bind_group(3, bind, &[]);
+            }
+            for ((mesh, offset, count, _is_sky, _cast), is_water) in
+                draws.iter().zip(draw_is_water.iter())
+            {
+                if !*is_water {
+                    continue;
+                }
+                let m = &self.meshes[*mesh];
+                pass.set_bind_group(
+                    1,
+                    m.albedo_bind.as_ref().unwrap_or(&self.default_albedo_bind),
+                    &[],
+                );
+                pass.set_vertex_buffer(0, m.vbuf.slice(..));
+                pass.set_vertex_buffer(1, self.inst_buf.slice(*offset..));
+                pass.set_index_buffer(m.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..m.index_count, 0, 0..*count);
+            }
+            self.strokes.draw(&mut pass, stroke_points, stroke_lines);
         }
         // Pass 2: optional SSAO / DOF / motion, then bloom grade, then TAA or FXAA.
         // The 8-bit path always grades here (FXAA when the dump leaves it on,
@@ -2593,6 +3000,9 @@ impl Renderer {
         let cap = needed.next_power_of_two();
         self.inst_buf = create_instance_buffer(&self.device, cap);
         self.inst_capacity = cap;
+        // The new buffer holds nothing: the identical-frame upload
+        // skip must not trust bytes that were never written to it.
+        self.inst_valid_len = 0;
     }
 
     /// One shadow pass per cascade. The first pass clears the whole 2048 map
@@ -2659,11 +3069,15 @@ impl Renderer {
                     continue;
                 }
                 let m = &self.meshes[*mesh];
-                let pipeline = match (pcss, m.double_sided) {
-                    (true, true) => &self.pipeline_shadow_pcss_nocull[index as usize],
-                    (true, false) => &self.pipeline_shadow_pcss[index as usize],
-                    (false, true) => &self.pipeline_shadow_nocull[index as usize],
-                    (false, false) => &self.pipeline_shadow[index as usize],
+                let pipeline = match (pcss, m.double_sided, m.shadow_alpha) {
+                    (true, true, true) => &self.pipeline_shadow_pcss_alpha_nocull[index as usize],
+                    (true, false, true) => &self.pipeline_shadow_pcss_alpha[index as usize],
+                    (true, true, false) => &self.pipeline_shadow_pcss_nocull[index as usize],
+                    (true, false, false) => &self.pipeline_shadow_pcss[index as usize],
+                    (false, true, true) => &self.pipeline_shadow_alpha_nocull[index as usize],
+                    (false, false, true) => &self.pipeline_shadow_alpha[index as usize],
+                    (false, true, false) => &self.pipeline_shadow_nocull[index as usize],
+                    (false, false, false) => &self.pipeline_shadow[index as usize],
                 };
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(
@@ -2730,7 +3144,12 @@ impl Renderer {
                 scene.ambient.clamp(0.0, 1.0),
             ],
             fog_color: color_space::srgb_u8_to_linear(scene.fog_color),
-            fog_range: [scene.fog_start, scene.fog_end, 0.0, 0.0],
+            fog_range: [
+                scene.fog_start,
+                scene.fog_end,
+                if scene.fog_atmosphere { 1.0 } else { 0.0 },
+                scene.fog_height.max(0.0),
+            ],
             camera_pos: [cam.eye.x, cam.eye.y, cam.eye.z, 0.0],
             env: [
                 scene.ibl.max(0.0),
@@ -4313,14 +4732,44 @@ fn pad_rows_to_256(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     staged
 }
 
+/// The `wgpu` feature a device must expose to sample a compression
+/// family. Mirrors what `wgpu_color_format(..).required_features()`
+/// reports for any single format of the family.
+fn ktx_family_feature(family: crate::ktx_image::KtxFamily) -> wgpu::Features {
+    use crate::ktx_image::KtxFamily;
+    match family {
+        KtxFamily::Bc => wgpu::Features::TEXTURE_COMPRESSION_BC,
+        KtxFamily::Etc2 => wgpu::Features::TEXTURE_COMPRESSION_ETC2,
+        KtxFamily::Astc => wgpu::Features::TEXTURE_COMPRESSION_ASTC,
+    }
+}
+
 fn upload_albedo(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     mesh: &crate::scene3d::MeshData,
 ) -> Option<wgpu::Texture> {
-    if let Some(ktx) = &mesh.albedo_ktx {
-        if let Some(tex) = create_ktx_texture(device, queue, ktx) {
-            return Some(tex);
+    if !mesh.albedo_ktx.is_empty() {
+        // Pick the variant whose compression family THIS device
+        // exposes (BC on desktop, ASTC on phones). When none fits —
+        // or the upload itself fails — the decoded RGBA albedo the
+        // loader kept serves instead: a converted mesh is never
+        // left textureless.
+        let features = device.features();
+        let picked = mesh
+            .albedo_ktx
+            .pick(|family| features.contains(ktx_family_feature(family)));
+        if let Some(ktx) = picked {
+            if let Some(tex) = create_ktx_texture(device, queue, ktx) {
+                note_renderer(&format!(
+                    "kagra: ktx2 albedo vk_format={} {}x{} levels={}",
+                    ktx.vk_format,
+                    ktx.width,
+                    ktx.height,
+                    ktx.levels.len()
+                ));
+                return Some(tex);
+            }
         }
     }
     let alb = mesh.albedo.as_ref()?;
@@ -4386,6 +4835,60 @@ fn wgpu_color_format(vk_format: u32) -> Option<wgpu::TextureFormat> {
     })
 }
 
+/// The upload plan for one mip level of a compressed texture:
+/// the level's texel size, its block grid, and the padded row
+/// pitch `write_texture` will use. Pure arithmetic, so the
+/// all-mips upload is unit-testable without a GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KtxLevelPlan {
+    width: u32,
+    height: u32,
+    blocks_x: u32,
+    blocks_y: u32,
+    row_bytes: u32,
+    pitch: u32,
+}
+
+/// Plan the upload of every mip level of `ktx` in a `bw`×`bh`
+/// block format with `block` bytes per block. The chain is
+/// clamped to the complete mip count of the base size (a longer
+/// declared chain is a malformed file, not more detail). `None`
+/// when any level's payload is short.
+fn ktx_level_plans(
+    ktx: &crate::ktx_image::KtxImage,
+    bw: u32,
+    bh: u32,
+    block: u32,
+) -> Option<Vec<KtxLevelPlan>> {
+    if !ktx.width.is_multiple_of(bw) || !ktx.height.is_multiple_of(bh) {
+        return None;
+    }
+    let count = (ktx.levels.len() as u32).min(complete_mip_count(ktx.width, ktx.height));
+    if count == 0 {
+        return None;
+    }
+    let mut plans = Vec::with_capacity(count as usize);
+    for (i, level) in ktx.levels.iter().take(count as usize).enumerate() {
+        let width = (ktx.width >> i).max(1);
+        let height = (ktx.height >> i).max(1);
+        let blocks_x = width.div_ceil(bw);
+        let blocks_y = height.div_ceil(bh);
+        let row_bytes = blocks_x * block;
+        if level.len() < (row_bytes * blocks_y) as usize {
+            return None;
+        }
+        plans.push(KtxLevelPlan {
+            width,
+            height,
+            blocks_x,
+            blocks_y,
+            row_bytes,
+            pitch: webgpu_row_pitch(row_bytes),
+        });
+    }
+    Some(plans)
+}
+
 fn create_ktx_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -4397,17 +4900,11 @@ fn create_ktx_texture(
     }
     let (bw, bh) = format.block_dimensions();
     let block = format.block_copy_size(None)?;
-    if !ktx.width.is_multiple_of(bw) || !ktx.height.is_multiple_of(bh) {
-        return None;
-    }
-    let blocks_x = ktx.width / bw;
-    let blocks_y = ktx.height / bh;
-    let row = blocks_x * block;
-    let pitch = webgpu_row_pitch(row);
-    let need = (row as usize) * (blocks_y as usize);
-    if ktx.level0.len() < need {
-        return None;
-    }
+    // Every level is planned (and validated) before the texture
+    // exists, so a short level fails the whole upload — and the
+    // caller falls back to RGBA — instead of leaving a partial
+    // texture behind.
+    let plans = ktx_level_plans(ktx, bw, bh, block)?;
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("kagra-shared ktx2"),
         size: wgpu::Extent3d {
@@ -4415,38 +4912,42 @@ fn create_ktx_texture(
             height: ktx.height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
+        mip_level_count: plans.len() as u32,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let mut staged = vec![0u8; pitch as usize * blocks_y as usize];
-    for y in 0..blocks_y as usize {
-        let src = y * row as usize;
-        let dst = y * pitch as usize;
-        staged[dst..dst + row as usize].copy_from_slice(&ktx.level0[src..src + row as usize]);
+    for (i, plan) in plans.iter().enumerate() {
+        let level = &ktx.levels[i];
+        let mut staged = vec![0u8; plan.pitch as usize * plan.blocks_y as usize];
+        for y in 0..plan.blocks_y as usize {
+            let src = y * plan.row_bytes as usize;
+            let dst = y * plan.pitch as usize;
+            staged[dst..dst + plan.row_bytes as usize]
+                .copy_from_slice(&level[src..src + plan.row_bytes as usize]);
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: i as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &staged,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(plan.pitch),
+                rows_per_image: Some(plan.blocks_y),
+            },
+            wgpu::Extent3d {
+                width: plan.width,
+                height: plan.height,
+                depth_or_array_layers: 1,
+            },
+        );
     }
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &tex,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        &staged,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(pitch),
-            rows_per_image: Some(blocks_y),
-        },
-        wgpu::Extent3d {
-            width: ktx.width,
-            height: ktx.height,
-            depth_or_array_layers: 1,
-        },
-    );
     Some(tex)
 }
 
@@ -5206,6 +5707,7 @@ mod tests {
                 batches: vec![crate::scene3d::Batch {
                     mesh: id,
                     instances: vec![inst],
+                    cache_key: 0,
                 }],
                 ..Default::default()
             };
@@ -5255,6 +5757,7 @@ mod tests {
                 batches: vec![crate::scene3d::Batch {
                     mesh: id,
                     instances: vec![sky_inst],
+                    cache_key: 0,
                 }],
                 ..Default::default()
             };
@@ -5321,6 +5824,7 @@ mod tests {
             batches: vec![crate::scene3d::Batch {
                 mesh: id,
                 instances,
+                cache_key: 0,
             }],
             ..Default::default()
         };
@@ -5911,6 +6415,7 @@ mod tests {
             batches: vec![crate::scene3d::Batch {
                 mesh: id,
                 instances: boxes.clone(),
+                cache_key: 0,
             }],
             ..Default::default()
         };
@@ -6016,6 +6521,7 @@ mod tests {
                     0.0,
                     1.0,
                 )],
+                cache_key: 0,
             }],
             ..Default::default()
         };
@@ -6090,6 +6596,7 @@ mod tests {
                     0.0,
                     1.0,
                 )],
+                cache_key: 0,
             }],
             ..Default::default()
         };
@@ -6168,6 +6675,7 @@ mod tests {
                     0.0,
                     0.5,
                 )],
+                cache_key: 0,
             }],
             ..Default::default()
         };
@@ -6343,6 +6851,155 @@ mod tests {
         assert!(pcss_dark > 4, "PCSS should still shade, dark {pcss_dark}");
     }
 
+    /// G3: a leaf card whose mesh opts into `shadow_alpha` casts a
+    /// shadow with holes where its albedo is transparent; the same
+    /// card without the opt-in casts the historical solid quad. The
+    /// scene is identical apart from the flag, so the opted frame may
+    /// only ever be BRIGHTER inside the shadow — never darker, never
+    /// different anywhere else. Both shadow paths are exercised: the
+    /// depth-only pipelines (1 cascade, no PCSS) and the PCSS raw
+    /// pipelines (3 cascades) the garden actually runs.
+    #[test]
+    fn offscreen_alpha_shadow_opens_holes_in_a_card_shadow() {
+        let Some(mut renderer) = pollster::block_on(Renderer::new_offscreen(192, 108)).ok() else {
+            eprintln!("no GPU adapter; skipping alpha shadow");
+            return;
+        };
+        alpha_shadow_check(&mut renderer);
+    }
+
+    /// The same check on the direct (LDR) path — the 8-bit frame the
+    /// phone canvas and this browser actually run, where PCSS is off
+    /// and only the depth-only shadow pipelines carry the discard.
+    #[test]
+    fn offscreen_alpha_shadow_opens_holes_on_the_direct_path() {
+        let Some(mut renderer) = pollster::block_on(Renderer::new_ldr_unorm(192, 108)).ok() else {
+            eprintln!("no GPU adapter; skipping alpha shadow (direct)");
+            return;
+        };
+        alpha_shadow_check(&mut renderer);
+    }
+
+    fn alpha_shadow_check(renderer: &mut Renderer) {
+        renderer.set_fxaa(false);
+        renderer.bloom.set_grade(0.85, 0.0, 0.0, false, "off", 0.0);
+        // One card, half opaque green, half fully transparent.
+        let card_mesh = |shadow_alpha: bool| {
+            let mut m = crate::scene3d::primitives::quad_mesh(1.0, 1.0);
+            let mut rgba = Vec::with_capacity(4 * 4); // 4 texels x 4 bytes
+            for px in [
+                [70u8, 120, 50, 255],
+                [70, 120, 50, 255],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ] {
+                rgba.extend_from_slice(&px);
+            }
+            m.albedo = Some(crate::scene3d::AlbedoRgba {
+                width: 4,
+                height: 1,
+                rgba: rgba.into(),
+            });
+            m.shadow_alpha = shadow_alpha;
+            m
+        };
+        let floor_mesh =
+            renderer.upload_mesh(&crate::scene3d::primitives::box_mesh(glam::Vec3::ONE));
+        let solid_card = renderer.upload_mesh(&card_mesh(false));
+        let alpha_card = renderer.upload_mesh(&card_mesh(true));
+        let paint = |renderer: &mut Renderer,
+                     card: crate::scene3d::MeshId,
+                     cascades: u32,
+                     pcss: bool|
+         -> Option<Vec<u8>> {
+            let cam = crate::scene3d::Camera {
+                eye: glam::Vec3::new(0.0, 7.0, 15.0),
+                target: glam::Vec3::new(0.0, 1.0, 0.0),
+                fov_y: 55f32.to_radians(),
+                ..Default::default()
+            };
+            let mut b = crate::scene3d::SceneBuilder::new(&cam, 192.0 / 108.0);
+            let floor = glam::Mat4::from_scale_rotation_translation(
+                glam::Vec3::new(44.0, 0.15, 44.0),
+                glam::Quat::IDENTITY,
+                glam::Vec3::new(0.0, 0.0, 0.0),
+            );
+            b.push(floor_mesh, floor, [215, 215, 215, 255]);
+            let card_m = glam::Mat4::from_scale_rotation_translation(
+                glam::Vec3::new(5.0, 3.4, 1.0),
+                glam::Quat::IDENTITY,
+                glam::Vec3::new(0.0, 2.8, 0.0),
+            );
+            b.push(card, card_m, [200, 200, 200, 255]);
+            let scene = crate::scene3d::Scene3D {
+                camera: cam,
+                clear: [40, 80, 160, 255],
+                ambient: 0.15,
+                ibl: 0.0,
+                tonemap: false,
+                exposure: 1.0,
+                fog_start: 400.0,
+                fog_end: 800.0,
+                shadow_cascades: cascades,
+                shadow_pcss: pcss,
+                shadow_softness: 1.0,
+                batches: b.finish(),
+                ..Default::default()
+            };
+            renderer
+                .render_frame(Some(&scene), &crate::scene::DrawList::default())
+                .ok()?;
+            renderer.read_rgba().ok()
+        };
+        let lum = |f: &Vec<u8>, i: usize| -> i32 {
+            f[i * 4] as i32 + f[i * 4 + 1] as i32 + f[i * 4 + 2] as i32
+        };
+        for (cascades, pcss, tag) in [(1u32, false, "depth"), (3u32, true, "pcss")] {
+            let Some(solid) = paint(renderer, solid_card, cascades, pcss) else {
+                eprintln!("alpha shadow frame failed ({tag})");
+                return;
+            };
+            let Some(open) = paint(renderer, alpha_card, cascades, pcss) else {
+                eprintln!("alpha shadow frame failed ({tag})");
+                return;
+            };
+            write_shot(&format!("alpha-shadow-solid-{tag}.png"), 192, 108, &solid);
+            write_shot(&format!("alpha-shadow-open-{tag}.png"), 192, 108, &open);
+            let n = 192 * 108;
+            let mut holes = 0u32;
+            let mut darker = 0u32;
+            let mut shadowed = 0u32;
+            for i in 0..n {
+                let d = lum(&open, i) - lum(&solid, i);
+                if d > 30 {
+                    holes += 1;
+                }
+                if d < -30 {
+                    darker += 1;
+                }
+                if lum(&solid, i) < 330 {
+                    shadowed += 1;
+                }
+            }
+            assert!(
+                shadowed > 200,
+                "{tag}: the solid card should shade a real area, shadowed {shadowed}"
+            );
+            assert!(
+                holes > 30,
+                "{tag}: the opted card should open lit holes in its shadow, holes {holes}"
+            );
+            assert!(
+                holes < shadowed,
+                "{tag}: the opaque half must keep its shadow, holes {holes} of {shadowed}"
+            );
+            assert!(
+                darker < 8,
+                "{tag}: alpha testing may only remove shadow, darker {darker}"
+            );
+        }
+    }
+
     /// A 4×4 BC1 sRGB block stays red when the adapter advertised BC.
     /// Devices without the feature keep the white fallback and skip the color check.
     #[test]
@@ -6365,7 +7022,7 @@ mod tests {
         .unwrap();
         let ktx = crate::ktx_image::parse_ktx2(&bytes).unwrap();
         let mut mesh = crate::scene3d::primitives::box_mesh(glam::Vec3::ONE);
-        mesh.albedo_ktx = Some(ktx);
+        mesh.albedo_ktx = crate::ktx_image::KtxVariants::single(ktx);
         let id = renderer.upload_mesh(&mesh);
         graded(&mut renderer);
         let scene = crate::scene3d::Scene3D {
@@ -6388,6 +7045,7 @@ mod tests {
                     [1.0, 1.0, 1.0],
                     [255, 255, 255, 255],
                 )],
+                cache_key: 0,
             }],
             ..Default::default()
         };
@@ -6403,5 +7061,117 @@ mod tests {
             }
         }
         assert!(red > 20, "BC1 red block did not cover the box ({red} px)");
+    }
+
+    /// The all-mips upload plan: every level of the chain gets its
+    /// own write, sized by the halving rule, and a short level
+    /// fails the whole plan (the caller then falls back to RGBA).
+    #[test]
+    fn ktx_level_plans_cover_every_mip_level() {
+        let bytes = crate::ktx_image::write_uncompressed_ktx2_levels(
+            ktx2::Format::BC7_SRGB_BLOCK,
+            16,
+            16,
+            &[&[1u8; 256], &[2u8; 64], &[3u8; 16], &[4u8; 16], &[5u8; 16]],
+        )
+        .unwrap();
+        let ktx = crate::ktx_image::parse_ktx2(&bytes).unwrap();
+        let plans = ktx_level_plans(&ktx, 4, 4, 16).expect("plans");
+        assert_eq!(plans.len(), 5, "one write per mip level");
+        let dims: Vec<(u32, u32)> = plans.iter().map(|p| (p.width, p.height)).collect();
+        assert_eq!(dims, vec![(16, 16), (8, 8), (4, 4), (2, 2), (1, 1)]);
+        assert_eq!(plans[0].row_bytes, 64);
+        assert_eq!(
+            plans[4].row_bytes, 16,
+            "sub-block level still costs one block"
+        );
+        // A truncated chain member fails the plan outright.
+        let mut short = ktx.clone();
+        short.levels[2] = vec![0u8; 8];
+        assert!(ktx_level_plans(&short, 4, 4, 16).is_none());
+        // Non-block-multiple base dimensions are rejected.
+        let mut odd = ktx.clone();
+        odd.width = 6;
+        assert!(ktx_level_plans(&odd, 4, 4, 16).is_none());
+    }
+
+    /// Variant selection end-to-end on a real adapter: a mesh with
+    /// a BC1-red variant AND a blue RGBA fallback renders RED when
+    /// the adapter exposes BC (the variant wins) and BLUE when it
+    /// does not (the fallback serves — never textureless white).
+    #[test]
+    fn offscreen_ktx2_variant_wins_or_fallback_serves() {
+        let Some(mut renderer) = pollster::block_on(Renderer::new_offscreen(64, 64)).ok() else {
+            eprintln!("no GPU adapter; skipping ktx2 variant/fallback");
+            return;
+        };
+        let bytes = crate::ktx_image::write_uncompressed_ktx2(
+            ktx2::Format::BC1_RGBA_SRGB_BLOCK,
+            4,
+            4,
+            &[0x00, 0xF8, 0x00, 0x00, 0, 0, 0, 0],
+        )
+        .unwrap();
+        let ktx = crate::ktx_image::parse_ktx2(&bytes).unwrap();
+        let mut mesh = crate::scene3d::primitives::box_mesh(glam::Vec3::ONE);
+        mesh.albedo_ktx = crate::ktx_image::KtxVariants::single(ktx);
+        mesh.albedo = Some(crate::scene3d::AlbedoRgba {
+            width: 1,
+            height: 1,
+            rgba: std::sync::Arc::from(vec![30u8, 60, 230, 255]),
+        });
+        let id = renderer.upload_mesh(&mesh);
+        graded(&mut renderer);
+        let scene = crate::scene3d::Scene3D {
+            clear: [8, 8, 16, 255],
+            camera: crate::scene3d::Camera {
+                eye: glam::Vec3::new(0.0, 0.4, 2.4),
+                target: glam::Vec3::ZERO,
+                ..Default::default()
+            },
+            ambient: 1.0,
+            ibl: 0.0,
+            tonemap: false,
+            exposure: 1.0,
+            fog_start: 400.0,
+            fog_end: 800.0,
+            batches: vec![crate::scene3d::Batch {
+                mesh: id,
+                instances: vec![solid_box(
+                    [0.0, 0.0, 0.0],
+                    [1.0, 1.0, 1.0],
+                    [255, 255, 255, 255],
+                )],
+                cache_key: 0,
+            }],
+            ..Default::default()
+        };
+        let rgba = renderer
+            .render_frame(Some(&scene), &crate::scene::DrawList::default())
+            .and_then(|_| renderer.read_rgba())
+            .expect("ktx2 variant frame");
+        write_shot("ktx2-variant-fallback.png", 64, 64, &rgba);
+        let bc = wgpu::TextureFormat::Bc1RgbaUnormSrgb.required_features();
+        let has_bc = renderer.device.features().contains(bc);
+        let (mut red, mut blue) = (0u32, 0u32);
+        for px in rgba.as_chunks::<4>().0 {
+            if px[0] > 140 && px[0] > px[1] + 40 && px[0] > px[2] + 40 {
+                red += 1;
+            }
+            if px[2] > 140 && px[2] > px[0] + 40 && px[2] > px[1] + 40 {
+                blue += 1;
+            }
+        }
+        if has_bc {
+            assert!(
+                red > 20 && blue == 0,
+                "BC adapter must render the variant, not the fallback (red {red}, blue {blue})"
+            );
+        } else {
+            assert!(
+                blue > 20 && red == 0,
+                "no-BC adapter must render the RGBA fallback (red {red}, blue {blue})"
+            );
+        }
     }
 }

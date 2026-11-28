@@ -85,8 +85,6 @@ use crate::game_core::combat::{
     ComboAdvance, ComboChain, ComboStage, ComboTree, Effect, Element, Faction, HitEvent, HitKind,
     Projectile, Status, Swing, Telegraph, TelegraphDef, TelegraphPhase, Weapon, BURN_TICK_SECS,
 };
-use crate::game_core::companion::{Companion, CompanionSpec, COMPANION_SPEC};
-use crate::game_core::floats::{FloatStyle, Floats};
 use crate::game_core::fx::{
     flicker_intensity, AmbientEmitter, AmbientEmitters, AtlasSpec, FlickerSpec, FxPool, FxSpec,
     KindSpec,
@@ -138,11 +136,19 @@ pub struct CityActionSpec {
     pub zombie_speed: f32,
     pub zombie_radius: f32,
     /// Thumb stick radius in pixels at 400 px of short side, and its dead zone (0..1).
+    /// The radius is the cross-title standard's (`game_core::stick::layout`,
+    /// docs/CONTROLS.md): 52 since the layout unification (Saka, 2026-11-27),
+    /// 70 before it. A test pins the match.
     pub stick_px: f32,
     pub stick_dead: f32,
     pub seed: u32,
     /// Music and sound cues for the page (file names under the bundle). Passed through.
     pub audio: Option<Value>,
+    /// The arena mode's tuning (arena round, 2026-11-24): the
+    /// tightened bounds, the auto-melee cadence, the boss milestones
+    /// and the difficulty table. Read only by a `?look=arena`
+    /// session; the shipped campaign never looks at it.
+    pub arena: ArenaSpec,
     /// The meta round's economy (META-DESIGN §1.3): currency, the earn
     /// formula, the unlock catalog, the permanent-upgrade table and the
     /// loop knobs (loops land in M3; the data rides from M1 so the save
@@ -161,10 +167,11 @@ impl Default for CityActionSpec {
             radius: 0.38,
             zombie_speed: 1.9,
             zombie_radius: 0.42,
-            stick_px: 70.0,
+            stick_px: 52.0,
             stick_dead: 0.12,
             seed: 11,
             audio: Some(default_audio()),
+            arena: ArenaSpec::default(),
             meta: MetaSpec::default(),
         }
     }
@@ -194,7 +201,186 @@ impl CityActionSpec {
         range("zombie_radius", self.zombie_radius, 0.1, 2.0)?;
         range("stick_px", self.stick_px, 20.0, 200.0)?;
         range("stick_dead", self.stick_dead, 0.0, 0.6)?;
+        self.arena.validate()?;
         self.meta.validate()
+    }
+}
+
+// ------------------------------------------------------------- arena ----
+// The arena mode (arena round, 2026-11-24): Fallen Streets shrunk
+// into Moonlit Swarm's passing form factor — one small arena, no
+// stages, no companions, no weapon cards; movement manual, melee
+// automatic, charge magic / ULT / dodge manual, growth by level-up
+// stat passives in the run and by the coin-bought permanent
+// upgrades between runs. Every number of the mode is data here,
+// in the spec, like every other tuning table in the kit.
+
+/// One difficulty row of the arena mode: the Musou-style 1/2/3
+/// pick on the arena beat. Its multipliers compose onto the same
+/// channels the stages and loops already use (crowd HP in
+/// `write_kind`, the field count in `active_target`, grab and boss
+/// damage at their strike sites, boss HP in `spawn_boss`), so no
+/// channel ever sees a factor twice.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ArenaDifficulty {
+    /// The card's headline ("DIFFICULTY 1").
+    pub name: String,
+    /// The card's sub-line ("EASY - THIN RANKS").
+    pub sub: String,
+    /// Crowd HP multiplier.
+    pub hp_mult: f32,
+    /// Enemy damage multiplier (crowd grabs and boss strikes).
+    pub dmg_mult: f32,
+    /// Crowd speed multiplier.
+    pub speed_mult: f32,
+    /// Bodies added to (or cut from) every tier's field count.
+    pub count_add: i32,
+    /// The highest spawn tier this difficulty ever fields.
+    pub tier_cap: usize,
+    /// Boss HP multiplier.
+    pub boss_hp_mult: f32,
+}
+
+impl Default for ArenaDifficulty {
+    fn default() -> Self {
+        Self {
+            name: "DIFFICULTY 2".into(),
+            sub: "NORMAL".into(),
+            hp_mult: 1.0,
+            dmg_mult: 1.0,
+            speed_mult: 1.0,
+            count_add: 0,
+            tier_cap: 4,
+            boss_hp_mult: 1.0,
+        }
+    }
+}
+
+/// The arena mode's whole tuning block.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ArenaSpec {
+    /// Half size (m) of the arena's square bounds — stage 1's
+    /// ground and props, a tighter fence.
+    pub half: f32,
+    /// Auto-melee reach (m): the nearest living enemy inside it
+    /// (plus its hurt radius) is engaged automatically.
+    pub melee_range: f32,
+    /// The cadence (s) between one auto-melee chain ending and
+    /// the next one starting.
+    pub melee_rest: f32,
+    /// Boss milestones by kills: boss 1 / 2 / 3 enter at these
+    /// kill counts or at `boss_secs`, whichever comes first.
+    pub boss_kills: [u32; 3],
+    /// Boss milestones by the run clock (s), the time twin of
+    /// `boss_kills`.
+    pub boss_secs: [f32; 3],
+    /// The difficulty table: exactly three rows, picked on the
+    /// arena beat before every run.
+    pub difficulties: Vec<ArenaDifficulty>,
+}
+
+impl Default for ArenaSpec {
+    fn default() -> Self {
+        let row = |name: &str,
+                   sub: &str,
+                   hp_mult: f32,
+                   dmg_mult: f32,
+                   speed_mult: f32,
+                   count_add: i32,
+                   tier_cap: usize,
+                   boss_hp_mult: f32| ArenaDifficulty {
+            name: name.into(),
+            sub: sub.into(),
+            hp_mult,
+            dmg_mult,
+            speed_mult,
+            count_add,
+            tier_cap,
+            boss_hp_mult,
+        };
+        Self {
+            half: 16.0,
+            melee_range: 2.9,
+            melee_rest: 0.12,
+            boss_kills: [25, 70, 130],
+            boss_secs: [80.0, 200.0, 360.0],
+            difficulties: vec![
+                row(
+                    "DIFFICULTY 1",
+                    "EASY - THIN RANKS",
+                    0.85,
+                    0.8,
+                    1.0,
+                    -6,
+                    3,
+                    0.85,
+                ),
+                row(
+                    "DIFFICULTY 2",
+                    "NORMAL - THE FULL HORDE",
+                    1.0,
+                    1.0,
+                    1.0,
+                    0,
+                    4,
+                    1.0,
+                ),
+                row(
+                    "DIFFICULTY 3",
+                    "HARD - NO MERCY",
+                    1.3,
+                    1.25,
+                    1.06,
+                    6,
+                    5,
+                    1.3,
+                ),
+            ],
+        }
+    }
+}
+
+impl ArenaSpec {
+    fn validate(&self) -> Result<(), String> {
+        let bad = |what: String| format!("city_action arena: {what}");
+        let range = |name: &str, v: f32, lo: f32, hi: f32| {
+            if v.is_finite() && (lo..=hi).contains(&v) {
+                Ok(())
+            } else {
+                Err(bad(format!("{name} must be {lo}..={hi}, got {v}")))
+            }
+        };
+        range("half", self.half, 8.0, 29.0)?;
+        range("melee_range", self.melee_range, 1.0, 8.0)?;
+        range("melee_rest", self.melee_rest, 0.0, 1.0)?;
+        if self.boss_kills.windows(2).any(|w| w[1] <= w[0])
+            || self.boss_secs.windows(2).any(|w| w[1] <= w[0])
+        {
+            return Err(bad("the boss milestones must climb".into()));
+        }
+        if self.difficulties.len() != 3 {
+            return Err(bad(format!(
+                "the difficulty table needs exactly 3 rows, got {}",
+                self.difficulties.len()
+            )));
+        }
+        for (i, d) in self.difficulties.iter().enumerate() {
+            if d.name.is_empty() || d.sub.is_empty() {
+                return Err(bad(format!("difficulty row {i} must be named")));
+            }
+            range("hp_mult", d.hp_mult, 0.1, 3.0)?;
+            range("dmg_mult", d.dmg_mult, 0.1, 3.0)?;
+            range("speed_mult", d.speed_mult, 0.1, 2.0)?;
+            range("boss_hp_mult", d.boss_hp_mult, 0.1, 3.0)?;
+            if d.tier_cap > 5 || !(-20..=30).contains(&d.count_add) {
+                return Err(bad(format!(
+                    "difficulty row {i}: tier_cap 0..=5, count_add -20..=30"
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -203,9 +389,12 @@ impl CityActionSpec {
 // over the campaign save. The catalog is data in this spec — prices,
 // costs and scaling tables are JSON-declared and re-tunable without
 // code, like every other tuning table in the kit. M1 ships the wallet,
-// the arsenal + ★ corners and the permanent upgrades; the companion
-// entries ride as data (M2 reads them) and the loop knobs as data
-// (M3 reads them), so neither the schema nor the save changes again.
+// the arsenal + ★ corners and the permanent upgrades; the loop knobs
+// ride as data (M3 reads them), so neither the schema nor the save
+// changes again. (The M2 companion round was removed from the
+// mainline on 2026-11-24, Saka's call: the previous manual version
+// minus companions only. The shared `game_core::companion` part
+// stays in the catalog for future games.)
 
 /// The wallet's currency (META-DESIGN §1.3): the engine meta family's
 /// coin, named in the kit's own words.
@@ -301,32 +490,27 @@ fn star_ladder() -> Vec<StarTier> {
     ]
 }
 
-/// One catalog row (META-DESIGN §1.3/§2.5/§3.3), discriminated by
-/// `kind`: a `companion` (M2's feature; the data rides now) or a
-/// `weapon` (an arsenal unlock: owning it buys a run *start* with it).
-/// A weapon's `model` names the Synty GLB the ult's giant-sword
-/// prop wears for that weapon (weapons round, 2026-11-19, §3.4's
-/// schema decision landing): equip stays an index swap into the
-/// pre-declared prop set — no hero model and no in-hand visual
-/// changes (the no-rebake rule, §3.2).
+/// One catalog row (META-DESIGN §1.3/§3.3), discriminated by
+/// `kind`: a `weapon` (an arsenal unlock: owning it buys a run
+/// *start* with it). A weapon's `model` names the Synty GLB the
+/// ult's giant-sword prop wears for that weapon (weapons round,
+/// 2026-11-19, §3.4's schema decision landing): equip stays an
+/// index swap into the pre-declared prop set — no hero model and
+/// no in-hand visual changes (the no-rebake rule, §3.2).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CatalogEntry {
     pub id: String,
     pub kind: String,
     pub name: String,
-    /// Companions: HEALER / CASTER / BUFFER. Weapons: empty.
-    pub role: String,
     pub desc: String,
     pub price: u32,
     /// Weapons: the index into the kit's weapon table.
     pub weapon: Option<usize>,
-    /// Companions: the GLB the walker declares at boot (M2). Weapons:
-    /// the Synty GLB the ult-sword prop wears (weapons round, §3.4).
+    /// Weapons: the Synty GLB the ult-sword prop wears (weapons
+    /// round, §3.4).
     pub model: Option<String>,
-    /// Companions: the cast clip the role plays (M2).
-    pub clip_cast: Option<String>,
-    /// Weapons: the ★ ladder. Companions carry none this round.
+    /// Weapons: the ★ ladder.
     pub stars: Vec<StarTier>,
 }
 
@@ -411,53 +595,11 @@ impl Default for MetaSpec {
                 weapon: Some(idx),
                 model: Some(model.into()),
                 stars: star_ladder(),
-                ..CatalogEntry::default()
-            };
-        let companion =
-            |id: &str, name: &str, role: &str, desc: &str, price: u32, model: &str, clip: &str| {
-                CatalogEntry {
-                    id: id.into(),
-                    kind: "companion".into(),
-                    name: name.into(),
-                    role: role.into(),
-                    desc: desc.into(),
-                    price,
-                    model: Some(model.into()),
-                    clip_cast: Some(clip.into()),
-                    ..CatalogEntry::default()
-                }
             };
         Self {
             currency: MetaCurrency::default(),
             earn: MetaEarn::default(),
             catalog: vec![
-                companion(
-                    "comp.megan",
-                    "MEGAN",
-                    "HEALER",
-                    "Heals 9 HP in combat every 10s",
-                    0,
-                    "assets/models/comp_megan.glb",
-                    "cast_1h",
-                ),
-                companion(
-                    "comp.leonard",
-                    "LEONARD",
-                    "BUFFER",
-                    "Aura: +8% speed, +15% ult gain nearby",
-                    650,
-                    "assets/models/comp_leonard.glb",
-                    "cast_2h",
-                ),
-                companion(
-                    "comp.nightshade",
-                    "NIGHTSHADE",
-                    "CASTER",
-                    "Casts your element at the nearest foe",
-                    1000,
-                    "assets/models/comp_nightshade.glb",
-                    "cast_1h",
-                ),
                 weapon(
                     "wep.standard",
                     0,
@@ -614,11 +756,6 @@ impl MetaSpec {
                         }
                     }
                 }
-                "companion" => {
-                    if entry.role.is_empty() {
-                        return Err(bad(&format!("{} must name its role", entry.id)));
-                    }
-                }
                 other => return Err(bad(&format!("unknown catalog kind {other}"))),
             }
         }
@@ -640,7 +777,6 @@ struct MetaState {
     /// Owned catalog ids, plus `"<weapon id>.<tier>"` for ★ tiers
     /// above 1 (tier 1 is ownership itself).
     owned: Vec<String>,
-    equipped_companion: Option<String>,
     equipped_weapon: String,
     upgrades: UpgradeState,
     /// The highest loop unlocked and the loop selected for the
@@ -652,8 +788,8 @@ struct MetaState {
 
 impl MetaState {
     /// A fresh wallet for a spec: the price-0 rows are owned (the
-    /// standard sword, and Megan — the headline is playable in the
-    /// very first run), the defaults equipped, every upgrade at 0.
+    /// standard sword — the headline is playable in the very first
+    /// run), the defaults equipped, every upgrade at 0.
     fn fresh(spec: &MetaSpec, table: &UpgradeTable) -> Self {
         let mut owned: Vec<String> = spec
             .catalog
@@ -668,18 +804,12 @@ impl MetaState {
             .find(|e| e.kind == "weapon" && e.price == 0)
             .map(|e| e.id.clone())
             .unwrap_or_else(|| "wep.standard".into());
-        let equipped_companion = spec
-            .catalog
-            .iter()
-            .find(|e| e.kind == "companion" && e.price == 0)
-            .map(|e| e.id.clone());
         let mut upgrades = UpgradeState::new();
         upgrades.load(&json!({}), table);
         Self {
             coins: 0,
             lifetime: 0,
             owned,
-            equipped_companion,
             equipped_weapon,
             upgrades,
             loop_level: 1,
@@ -733,15 +863,16 @@ impl MetaState {
                 }
             });
         }
+        // A save from the companion round may still carry
+        // companion ids in `owned` and an `equipped.companion`
+        // key: the owned ids name no spec entry any more, so the
+        // sanitizer above drops them like any unknown id, and the
+        // equip key is simply never read. The wallet and the
+        // campaign load untouched.
         if let Some(eq) = meta.get("equipped") {
             if let Some(w) = eq.get("weapon").and_then(|w| w.as_str()) {
                 if self.owns(w) && spec.entry(w).is_some_and(|e| e.kind == "weapon") {
                     self.equipped_weapon = w.to_string();
-                }
-            }
-            if let Some(c) = eq.get("companion").and_then(|c| c.as_str()) {
-                if self.owns(c) && spec.entry(c).is_some_and(|e| e.kind == "companion") {
-                    self.equipped_companion = Some(c.to_string());
                 }
             }
         }
@@ -766,7 +897,6 @@ impl MetaState {
             "lifetime": self.lifetime,
             "owned": self.owned,
             "equipped": {
-                "companion": self.equipped_companion,
                 "weapon": self.equipped_weapon,
             },
             "upgrades": self.upgrades.to_value(),
@@ -818,6 +948,32 @@ impl MetaState {
 /// bake is a Mixamo zombie under the same rule.
 const HERO_GLB: &str = "assets/models/swat_sword.glb";
 const ZOMBIE_GLB: &str = "assets/models/cop_zombie_light.glb";
+/// The FPS spike's gun (fps round, 2026-11-24): the only gun-shaped
+/// model in stock (Kenney blaster kit, CC0 — see the asset ledger).
+/// Declared at boot in an fps session only, so the shipped game's
+/// model set is unchanged.
+const BLASTER_GLB: &str = "assets/models/kenney/blaster-kit/blaster-a.glb";
+/// FPS spike tuning (fps round): a stripped session — this many cop
+/// zombies in the street, an eye at this height, a fixed wide FOV.
+const FPS_ZOMBIES: usize = 4;
+const FPS_EYE_H: f32 = 1.6;
+const FPS_FOV: f32 = 70.0;
+/// One bullet's damage: the cop zombie's 30 HP falls in three hits.
+const FPS_GUN_DAMAGE: f32 = 10.0;
+/// Held-fire cadence, magazine size and the auto-reload that
+/// follows an empty one (spike scope: no reload button).
+const FPS_FIRE_SECS: f32 = 0.14;
+const FPS_MAG: u32 = 12;
+const FPS_RELOAD_SECS: f32 = 0.9;
+/// How long the muzzle flash prop lives after a shot.
+const FPS_FLASH_SECS: f32 = 0.06;
+/// The hitscan's reach (the fps_range ray's own range).
+const FPS_RANGE: f32 = 48.0;
+/// Drag-look sensitivity (radians per pixel) and the pitch clamp
+/// WorldPlay already uses.
+const FPS_LOOK_SENS: f32 = 0.0042;
+const FPS_PITCH_MIN: f32 = -0.7;
+const FPS_PITCH_MAX: f32 = 0.55;
 /// The ground re-skin round (2026-11-20) took the zombie bake
 /// out of the preview bundle's enumeration — the 500-file cap is
 /// binding and the pack bundles every pose set, so the crowd's
@@ -1600,8 +1756,6 @@ struct CatalogRow {
     star_rect: Option<[f32; 4]>,
     /// Index into the spec's catalog (weapon rows).
     entry: Option<usize>,
-    /// Index into the spec's catalog (companion rows).
-    companion: Option<usize>,
     /// Index into the upgrade table's rows (upgrade rows).
     upgrade: Option<usize>,
 }
@@ -1612,7 +1766,6 @@ struct CatalogRow {
 struct CatalogLayout {
     rows: Vec<CatalogRow>,
     back: [f32; 4],
-    companions_at: (f32, f32),
     arsenal_at: (f32, f32),
     upgrades_at: (f32, f32),
 }
@@ -1627,13 +1780,12 @@ fn catalog_layout(w: f32, h: f32, meta: &MetaSpec) -> CatalogLayout {
             .map(|(i, _)| i)
             .collect()
     };
-    let companions = idx_of("companion");
     let weapons = idx_of("weapon");
     let back_w = 180.0 * s;
     let back = [(w - back_w) / 2.0, h - 52.0 * s, back_w, 38.0 * s];
     let mut rows = Vec::new();
     // Section geometry: a header line, then its rows. Preferred
-    // row heights are the M1 sizes; when the three sections do
+    // row heights are the M1 sizes; when the two sections do
     // not fit between the title and the BACK button (a short
     // screen), every row shrinks by one shared factor so the
     // whole catalog always stays on one screen.
@@ -1645,33 +1797,20 @@ fn catalog_layout(w: f32, h: f32, meta: &MetaSpec) -> CatalogLayout {
         let x = 14.0 * s;
         let cw = w - 28.0 * s;
         let top = 56.0 * s;
-        let n_main = (companions.len() + weapons.len()) as f32;
+        let n_main = weapons.len() as f32;
         let n_up = meta.upgrades.len() as f32;
-        let preferred = 3.0 * header_h + n_main * (main_pref + gap) + n_up * (up_pref + gap);
+        let preferred = 2.0 * header_h + n_main * (main_pref + gap) + n_up * (up_pref + gap);
         let avail = (back[1] - 8.0 * s - top).max(preferred * 0.5);
         let f = (avail / preferred).min(1.0);
         let main_h = main_pref * f;
         let up_h = up_pref * f;
-        let companions_at = (x, top);
+        let arsenal_at = (x, top);
         let mut y = top + header_h * f;
-        for &ei in &companions {
-            rows.push(CatalogRow {
-                rect: [x, y, cw, main_h],
-                star_rect: None,
-                entry: None,
-                companion: Some(ei),
-                upgrade: None,
-            });
-            y += main_h + gap * f;
-        }
-        let arsenal_at = (x, y);
-        y += header_h * f;
         for &ei in &weapons {
             rows.push(CatalogRow {
                 rect: [x, y, cw, main_h],
                 star_rect: Some([x + cw * 0.58, y + main_h * 0.54, cw * 0.42, main_h * 0.46]),
                 entry: Some(ei),
-                companion: None,
                 upgrade: None,
             });
             y += main_h + gap * f;
@@ -1683,7 +1822,6 @@ fn catalog_layout(w: f32, h: f32, meta: &MetaSpec) -> CatalogLayout {
                 rect: [x, y, cw, up_h],
                 star_rect: None,
                 entry: None,
-                companion: None,
                 upgrade: Some(ui),
             });
             y += up_h + gap * f;
@@ -1691,7 +1829,6 @@ fn catalog_layout(w: f32, h: f32, meta: &MetaSpec) -> CatalogLayout {
         CatalogLayout {
             rows,
             back,
-            companions_at,
             arsenal_at,
             upgrades_at,
         }
@@ -1702,35 +1839,19 @@ fn catalog_layout(w: f32, h: f32, meta: &MetaSpec) -> CatalogLayout {
         let rx = lx + cw + gap_x;
         let top = 54.0 * s;
         let avail = (back[1] - top - 8.0 * s).max(60.0 * s);
-        // Left column: COMPANIONS over UPGRADES. Right: ARSENAL.
-        let left_pref = 2.0 * header_h
-            + companions.len() as f32 * (main_pref + gap)
-            + meta.upgrades.len() as f32 * (up_pref + gap);
+        // Left column: UPGRADES. Right: ARSENAL.
+        let left_pref = header_h + meta.upgrades.len() as f32 * (up_pref + gap);
         let lf = (avail / left_pref).min(1.0);
         let right_pref = header_h + weapons.len() as f32 * (main_pref + gap);
         let rf = (avail / right_pref).min(1.0);
-        let companions_at = (lx, top);
+        let upgrades_at = (lx, top);
         let mut y = top + header_h * lf;
-        for &ei in &companions {
-            let rh = main_pref * lf;
-            rows.push(CatalogRow {
-                rect: [lx, y, cw, rh],
-                star_rect: None,
-                entry: None,
-                companion: Some(ei),
-                upgrade: None,
-            });
-            y += rh + gap * lf;
-        }
-        let upgrades_at = (lx, y);
-        y += header_h * lf;
         for ui in 0..meta.upgrades.len() {
             let rh = up_pref * lf;
             rows.push(CatalogRow {
                 rect: [lx, y, cw, rh],
                 star_rect: None,
                 entry: None,
-                companion: None,
                 upgrade: Some(ui),
             });
             y += rh + gap * lf;
@@ -1743,7 +1864,6 @@ fn catalog_layout(w: f32, h: f32, meta: &MetaSpec) -> CatalogLayout {
                 rect: [rx, y, cw, rh],
                 star_rect: Some([rx + cw * 0.56, y + rh * 0.54, cw * 0.44, rh * 0.46]),
                 entry: Some(ei),
-                companion: None,
                 upgrade: None,
             });
             y += rh + gap * rf;
@@ -1751,11 +1871,34 @@ fn catalog_layout(w: f32, h: f32, meta: &MetaSpec) -> CatalogLayout {
         CatalogLayout {
             rows,
             back,
-            companions_at,
             arsenal_at,
             upgrades_at,
         }
     }
+}
+
+/// The arena shop's layout (arena round): the permanent-upgrade
+/// rows only — the catalog's UPGRADES section standing alone as
+/// its own screen, since the arena keeps no other meta furniture.
+/// One centred column in both orientations (four short rows never
+/// need the catalog's two-column spread). The painter and the
+/// hit-test share this, like every screen in the kit. Row `i` is
+/// upgrade-table row `i`.
+fn arena_shop_layout(w: f32, h: f32, rows: usize) -> (Vec<[f32; 4]>, [f32; 4]) {
+    let s = hud_scale(w, h);
+    let cw = (w - 28.0 * s).min(520.0 * s);
+    let x = (w - cw) / 2.0;
+    let rh = 44.0 * s;
+    let gap = 6.0 * s;
+    let mut y = 96.0 * s;
+    let mut out = Vec::new();
+    for _ in 0..rows {
+        out.push([x, y, cw, rh]);
+        y += rh + gap;
+    }
+    let bw = 180.0 * s;
+    let back = [(w - bw) / 2.0, h - 52.0 * s, bw, 38.0 * s];
+    (out, back)
 }
 
 /// The ★ glyphs of a tier: filled stars owned, hollow ones not
@@ -2727,129 +2870,6 @@ pub struct BossDef {
     pub roar_secs: (f32, f32, f32),
     pub roar_def: AttackDef,
 }
-
-/// One companion (meta round M2, META-DESIGN §2): the kit-side role
-/// table. The display data (name, role, price, description) lives in
-/// the spec's catalog under the same id; this table carries what the
-/// sim plays with — the model, the cast clip, the walker's scale —
-/// and the role numbers live in the constants under it, so the sim
-/// and the §2.7 guardrail tests read one source.
-pub struct CompanionDef {
-    /// The catalog id (`comp.*`).
-    pub id: &'static str,
-    /// The baked model (Mixamo-derived; untracked, staged via the
-    /// bundle and the integrated pack).
-    pub glb: &'static str,
-    /// The cast move's name in the companion's MoveSet (and the GLB
-    /// clip it plays): the spec's `clip_cast` under the same id.
-    pub cast_clip: &'static str,
-    /// The cast clip's authored length (s), from the bake.
-    pub cast_clip_secs: f32,
-    /// The height the walker is scaled to (m) and the baked GLB's
-    /// own bind height (m): scale = height / baked, like the bosses.
-    pub height: f32,
-    pub baked_height: f32,
-}
-
-pub const COMP_MEGAN: usize = 0;
-pub const COMP_LEONARD: usize = 1;
-pub const COMP_NIGHTSHADE: usize = 2;
-
-pub const COMPANION_DEFS: &[CompanionDef] = &[
-    CompanionDef {
-        id: "comp.megan",
-        glb: "assets/models/comp_megan.glb",
-        cast_clip: "cast_1h",
-        cast_clip_secs: 2.3,
-        height: 1.752,
-        baked_height: 1.752,
-    },
-    CompanionDef {
-        id: "comp.leonard",
-        glb: "assets/models/comp_leonard.glb",
-        cast_clip: "cast_2h",
-        cast_clip_secs: 2.2,
-        height: 1.782,
-        baked_height: 1.782,
-    },
-    CompanionDef {
-        id: "comp.nightshade",
-        glb: "assets/models/comp_nightshade.glb",
-        cast_clip: "cast_1h",
-        cast_clip_secs: 2.3,
-        // Her bind extent runs to 2.35 m, but the mass of her is a
-        // ~1.75 m figure — the rest is the tall hairstyle above her
-        // head (vertex histogram, M2 bake notes). Scale 1.0 keeps
-        // her head at the hero's height; the hair is her look.
-        height: 2.348,
-        baked_height: 2.348,
-    },
-];
-
-/// Every cast plays at this game length (s): Megan's 0.9 s is the
-/// design's pin (META-DESIGN §2.2); the other roles share it.
-const COMPANION_CAST_SECS: f32 = 0.9;
-/// Megan's heal per cast (HP). 9 since the companion-fix round
-/// (2026-11-19): at 6 the heal was real but imperceptible in
-/// play — Saka's read was 「何もしてくれてないかも」 — so it grew
-/// teeth and a visible landing (below).
-const HEAL_AMOUNT: f32 = 9.0;
-/// Megan's cooldown (s), and the shorter one while the hero is
-/// badly hurt.
-const HEAL_COOLDOWN: f32 = 10.0;
-const HEAL_COOLDOWN_HURT: f32 = 7.0;
-/// She casts only while the hero is under this HP fraction...
-const HEAL_TRIGGER_FRAC: f32 = 0.70;
-/// ...and the short cooldown applies under this one.
-const HEAL_HURT_FRAC: f32 = 0.35;
-/// The combat window (s): she heals only while the hero dealt or
-/// took damage this recently — disengaging to rest at a boss
-/// anchor never tops him up (META-DESIGN §2.2's pin). 8 s since
-/// the companion-fix round (2026-11-19, Saka's call): at 5 s the
-/// window closed between exchanges often enough that she sat out
-/// fights she was standing in.
-const COMBAT_WINDOW_SECS: f32 = 8.0;
-/// Nightshade's bolt damage (flat — no POWER, no ★, no upgrades:
-/// she is support, and the §2.7 test pins her share of the kill).
-const CASTER_DAMAGE: f32 = 7.0;
-/// The colour of Nightshade's damage floaters: her ring purple,
-/// so a number in this colour is hers at a glance.
-const CASTER_FLOAT_COLOR: [u8; 4] = [200, 130, 255, 255];
-/// Nightshade's cycle (s), start to start.
-const CASTER_COOLDOWN: f32 = 2.6;
-/// Nightshade casts at the nearest foe within this range (m).
-const CASTER_TARGET_RANGE: f32 = 13.0;
-/// Leonard's aura radius (m) and its two channels.
-const AURA_RADIUS: f32 = 5.0;
-const AURA_SPEED_BONUS: f32 = 0.08;
-const AURA_GAUGE_BONUS: f32 = 0.15;
-/// Leonard's cheer cycle (s): the 2H cast, flavour only — the aura
-/// itself never blinks.
-const CHEER_COOLDOWN: f32 = 12.0;
-
-/// One extra follower in the companion showcase (the
-/// `?look=companions` diorama, 2026-11-21): a second (and third)
-/// companion walking beside the primary slot's Megan, each with
-/// its own follower core — its own station spec, so the three
-/// spread around the hero instead of stacking on one anchor —
-/// and its own animator. Stepped and drawn only in a showcase
-/// session (`CityAction::step_showcase_mates`); the shipped game
-/// never places them.
-#[derive(Debug)]
-struct ShowcaseMate {
-    /// Index into [`COMPANION_DEFS`] of who this is.
-    idx: usize,
-    /// Her follower core, on her own station.
-    core: Companion,
-    /// Her animator (the shared locomotion trio plus her cast).
-    anim: Animator,
-}
-
-/// The HP fraction the showcase's hero opens at — and the one a
-/// showcase death restores him to: already scratched, so Megan's
-/// heal (her trigger is 70%) reads from the first exchange, and
-/// the diorama has no game over to interrupt the watching.
-const SHOWCASE_HERO_HP_FRAC: f32 = 0.6;
 
 /// The Mutant's table (design §2.3).
 const MUTANT_ATTACKS: &[BossAttack] = &[
@@ -5151,48 +5171,6 @@ const FROST_GLOW: [f32; 3] = [0.60, 0.76, 1.0];
 /// 2026-11-14 measurements recorded in design §1.4. The attack stages are
 /// the equipped weapon's (v3 design §2.4): its tempo rescales the clips
 /// with the stages, so the phase the cue sits at never moves.
-/// A companion's moves: the shared locomotion trio plus her cast —
-/// the authored clip sped (or slowed) to the game's cast length,
-/// its effect landing as the clip ends (the follower core's cast
-/// countdown is the clock; the animator only plays).
-fn companion_moves(def: &CompanionDef) -> MoveSet {
-    let mut moves = std::collections::BTreeMap::new();
-    let loop_move = |clip: &str| Move {
-        clip: clip.into(),
-        secs: 0.0,
-        ..Move::default()
-    };
-    moves.insert("idle".into(), loop_move("idle"));
-    moves.insert("walk".into(), loop_move("walk"));
-    moves.insert("run".into(), loop_move("run"));
-    moves.insert(
-        def.cast_clip.into(),
-        Move {
-            clip: def.cast_clip.into(),
-            speed: def.cast_clip_secs / COMPANION_CAST_SECS,
-            secs: def.cast_clip_secs,
-            fade: 0.08,
-            hit_at: None,
-            hold: false,
-        },
-    );
-    MoveSet {
-        moves,
-        walk_from: 0.15,
-        run_from: 3.2,
-        // The hero's measured stride (see `hero_moves`: the
-        // standard clips' authored paces, walk 1.47 / run 3.40
-        // m/s, weighted to the run). Her clips are the same
-        // standard set from the same bake, so she strides on his
-        // number: at any ground speed her clip clock advances at
-        // exactly his cadence per metre — she moves the way he
-        // moves (the companion fix, 2026-11-19; the 2.0 she
-        // shipped with was an unmeasured guess that ran her clock
-        // at the mixer's clamp while she cruised).
-        stride: 2.6,
-    }
-}
-
 fn hero_moves(w: &Weapon) -> MoveSet {
     let mut moves = std::collections::BTreeMap::new();
     let loop_move = |clip: &str| Move {
@@ -5544,9 +5522,6 @@ const FX_SMOKE: usize = 23;
 /// tints mirror the catalog's star ladder (warm gold, deep gold).
 const FX_SPARK_STAR2: usize = 24;
 const FX_SPARK_STAR3: usize = 28;
-/// Megan's heal sparkle (meta round M2): appended after the ★
-/// blocks — the glow frame in heal green, declared at pool build.
-const FX_HEAL_SPARKLE: usize = 32;
 const STAR_TINT2: [u8; 3] = [255, 214, 130];
 const STAR_TINT3: [u8; 3] = [255, 170, 90];
 
@@ -5937,21 +5912,6 @@ fn magic_fx_spec() -> FxSpec {
             kinds.push(k);
         }
     }
-    // Megan's heal sparkle (meta round M2): the glow sprite in heal
-    // green, rising — declared with the pool like every kind, so a
-    // first heal mid-run introduces nothing (the first-occurrence
-    // rule, the same way the ★ kinds above ride along).
-    kinds.push(fx_kind(
-        "heal_sparkle",
-        48,
-        1,
-        [110, 255, 170],
-        [0.22, 0.18, 0.12],
-        [235, 190, 80],
-        1.2,
-        -1.6,
-        1.0,
-    ));
     FxSpec {
         atlases: vec![AtlasSpec {
             texture: MAGIC_ATLAS.into(),
@@ -7027,41 +6987,6 @@ pub struct CityAction {
     /// The boss fight in flight (design §2.2), and its animator.
     boss: Boss,
     boss_anim: Animator,
-    /// The run's companion (meta round M2, META-DESIGN §2): the
-    /// follower core's state — her position is presentation and the
-    /// buffer's aura source; she is never a combat body. `None`
-    /// index = the run brings nobody (the save equips nobody).
-    companion: Companion,
-    companion_anim: Animator,
-    /// Index into [`COMPANION_DEFS`] of the companion this run
-    /// brings (resolved from the save at `reset_field`).
-    companion_idx: Option<usize>,
-    /// A cast's effect waiting for its clip to end: Megan's heal
-    /// (the bolt re-targets at completion instead — see
-    /// `step_companion`).
-    companion_heal_pending: bool,
-    /// Leonard's aura held the hero at the last companion step:
-    /// the speed/gauge channels read this (one step of lag, like
-    /// every follower read).
-    aura_on: bool,
-    /// The stage-clock moment the hero last dealt or took damage:
-    /// Megan's combat window is measured from it.
-    last_combat_t: f32,
-    /// Projectile ids that are Nightshade's: her hits pay no ult
-    /// gauge (her kills still walk through `on_kill`).
-    companion_bolt_ids: std::collections::HashSet<u64>,
-    /// Run counters for the state readout (and the tests): casts
-    /// completed, heals landed, bolts fired.
-    companion_casts: u32,
-    companion_heals: u32,
-    companion_bolts: u32,
-    /// The companion showcase's two extra followers (the
-    /// `?look=companions` diorama): Nightshade and Leonard walk
-    /// beside the primary slot's Megan, each on its own station.
-    /// The state exists in every session; it is placed, stepped
-    /// and drawn only while `showcase` is set, so the shipped
-    /// game never sees it.
-    showcase_mates: [ShowcaseMate; 2],
     /// Boss attack rolls draw here (the run seed ^ [`BOSS_SEED_XOR`]).
     boss_rng: Rng,
     /// The stage's final boss is down: the toast fires, the unlock
@@ -7086,19 +7011,73 @@ pub struct CityAction {
     /// experiment session never writes the campaign's save. Never
     /// set in the shipped default: no flag, byte-identical game.
     bg_exp: bool,
-    /// The companion showcase (2026-11-21): set only from the
-    /// page's `?look=companions` URL switch (declared beside `bg`
-    /// in the manifest's `page.url_params`, merged into the world
-    /// root by the page). A diorama session over stage 1: all
-    /// three companions walk at once (Megan in the primary slot,
-    /// Nightshade and Leonard as [`ShowcaseMate`]s), bypassing
-    /// the catalog's prices and the bring-one rule, so the owner
-    /// can eyeball each role without buying it. No missions, no
-    /// bosses, no clear — and, like the BG experiment, it silences
-    /// `save_json`, so a showcase never writes the campaign's
-    /// save. Never set in the shipped default: no flag,
-    /// byte-identical game.
-    showcase: bool,
+    /// The arena mode (arena round, 2026-11-24): set only from the
+    /// page's `?look=arena` URL switch (declared beside `bg`
+    /// in the manifest's `page.url_params`, merged
+    /// into the world root by the page). One small arena on stage
+    /// 1's ground: no stage select (a difficulty beat instead), no
+    /// companions, no missions or weapon cards, the standard sword
+    /// all run, melee automatic — and the campaign's progress is
+    /// never filed from an arena run, though its coins are earned
+    /// and kept like any run's. Never set in the shipped default:
+    /// no flag, byte-identical game.
+    arena: bool,
+    /// The arena's difficulty beat: after `confirm`, the field
+    /// idles behind the difficulty cards (and the upgrades shop)
+    /// until a card is tapped and `pick_difficulty` lets the run
+    /// begin. The arena twin of `selecting`.
+    arena_picking: bool,
+    /// The difficulty row the next arena run plays (an index into
+    /// `spec.arena.difficulties`); picked on the beat, fixed for
+    /// the run like `run_loop`.
+    arena_difficulty: usize,
+    /// The arena's stat-up shop is up over the difficulty beat:
+    /// the permanent upgrades only — no weapons, no companions,
+    /// no catalog. Bought with the same meta coins arena runs earn.
+    arena_shop: bool,
+    /// Seconds of auto-melee cadence left: after a chain ends, the
+    /// next one waits this out (the spec's `arena.melee_rest`).
+    arena_rest_t: f32,
+    /// The FPS spike (fps round, 2026-11-24): set only from the
+    /// page's `?look=fps` URL switch (declared beside `arena` in
+    /// the manifest's `page.url_params`). A stripped session on
+    /// stage 1's streets: eye-level camera, drag look, a hitscan
+    /// blaster, four cop zombies — no stages, no meta, no save
+    /// writes. Its one question is whether the first-person view
+    /// lifts the at-a-glance quality on current stock. Never set
+    /// in the shipped default: no flag, byte-identical game.
+    fps: bool,
+    /// The FPS view's yaw (the kit's facing convention:
+    /// `atan2(dx, dz)` — π looks down -Z, the street's long axis).
+    fps_yaw: f32,
+    /// The FPS view's pitch, clamped to [`FPS_PITCH_MIN`]..=
+    /// [`FPS_PITCH_MAX`] by the drag.
+    fps_pitch: f32,
+    /// The pointer dragging the view (right half of the screen),
+    /// and its last position (the drag's delta source).
+    fps_look_id: Option<u32>,
+    fps_look_last: (f32, f32),
+    /// The pointer holding the FIRE disc, if any (the host's
+    /// melee channel is the desktop twin).
+    fps_fire_id: Option<u32>,
+    /// Seconds until the held fire may shoot again.
+    fps_fire_t: f32,
+    /// Rounds left in the magazine; an empty one reloads itself.
+    fps_ammo: u32,
+    /// Seconds left of the auto-reload (0 = not reloading).
+    fps_reload_t: f32,
+    /// Seconds left of the muzzle flash prop.
+    fps_flash_t: f32,
+    /// The spike's tallies, for the state readout: shots fired,
+    /// shots landed, zombies down. All four down = the clear.
+    fps_shots: u32,
+    fps_hits: u32,
+    fps_kills: u32,
+    fps_cleared: bool,
+    /// Where the current boss is anchored: its def's spawn point
+    /// in the campaign; in the arena, the corner it entered at —
+    /// the leash and the walk-home read this, never the def.
+    boss_anchor: (f32, f32),
     /// Unlocks and per-stage best scores, kept on the device by the
     /// page (`page.save` / `save_json`); loaded from `world.save`.
     progress: Progress,
@@ -7182,20 +7161,6 @@ pub struct CityAction {
     /// shared atlas, declared into every doc from the first frame.
     /// Visual only — nothing in combat reads it back.
     fx: FxPool,
-    /// World-anchored popup words (the shared floats part): today
-    /// exactly one user — Megan's "+9" over the hero when her heal
-    /// lands, the number made visible (companion-fix round,
-    /// 2026-11-19). Ticked on the sim clock, drawn in the HUD pass
-    /// through the follow camera.
-    floats: Floats,
-    /// The companion's own popup words, a second floats instance
-    /// with a smaller style: Nightshade's bolt damage over her
-    /// targets, in her purple — her contribution made visible
-    /// (device-feedback round 4, 2026-11-20: in the review video
-    /// nobody could tell whether the companion was attacking at
-    /// all). Hero damage numbers deliberately do NOT exist; hers
-    /// are the only damage floaters in the game.
-    companion_floats: Floats,
     /// The atmosphere pool + its declared emitters (the eerie-
     /// streets expansion): built at construction like the magic
     /// pool, but written into the doc only in bg mode — the
@@ -7234,6 +7199,65 @@ pub struct CityAction {
     /// casting. One stroke, one step; the flag is what keeps a
     /// long drag from spinning the whole wheel.
     magic_touch: Option<(u32, f32, f32, bool)>,
+}
+
+/// The FPS spike's look direction (fps round): the fps_range
+/// kit's own formula, in this kit's facing convention — yaw 0
+/// looks down +Z, π down -Z, and a positive pitch raises the eye.
+fn fps_look_dir(yaw: f32, pitch: f32) -> [f32; 3] {
+    let cp = pitch.cos();
+    [yaw.sin() * cp, pitch.sin(), yaw.cos() * cp]
+}
+
+/// The FPS spike's hitscan (fps round): the fps_range kit's
+/// proven ray-vs-vertical-capsule test (`fps::ray_hit_t`), ranged
+/// by [`FPS_RANGE`]. Returns the ray distance of the first touch,
+/// or `None` on a miss. `center` is the capsule's middle, `radius`
+/// its girth and `half_h` half its height.
+fn fps_ray_hit_t(
+    origin: [f32; 3],
+    dir: [f32; 3],
+    center: [f32; 3],
+    radius: f32,
+    half_h: f32,
+) -> Option<f32> {
+    // The side wall: solve in the ground plane, then check the
+    // height at the touch point.
+    let ox = origin[0] - center[0];
+    let oz = origin[2] - center[2];
+    let a = dir[0] * dir[0] + dir[2] * dir[2];
+    let b = 2.0 * (ox * dir[0] + oz * dir[2]);
+    let c = ox * ox + oz * oz - radius * radius;
+    let mut best: Option<f32> = None;
+    if a > 1e-9 {
+        let disc = b * b - 4.0 * a * c;
+        if disc >= 0.0 {
+            let root = disc.sqrt();
+            for t in [(-b - root) / (2.0 * a), (-b + root) / (2.0 * a)] {
+                if t > 0.02 && t <= FPS_RANGE {
+                    let y = origin[1] + dir[1] * t;
+                    if (y - center[1]).abs() <= half_h && best.is_none_or(|old| t < old) {
+                        best = Some(t);
+                    }
+                }
+            }
+        }
+    }
+    // The caps: a ray nearly overhead (or underfoot) meets the
+    // capsule's top or bottom disc instead of its wall.
+    if dir[1].abs() > 1e-6 {
+        for cap_y in [center[1] + half_h, center[1] - half_h] {
+            let t = (cap_y - origin[1]) / dir[1];
+            if t > 0.02 && t <= FPS_RANGE {
+                let px = origin[0] + dir[0] * t - center[0];
+                let pz = origin[2] + dir[2] * t - center[2];
+                if px * px + pz * pz <= radius * radius && best.is_none_or(|old| t < old) {
+                    best = Some(t);
+                }
+            }
+        }
+    }
+    best
 }
 
 impl CityAction {
@@ -7392,50 +7416,31 @@ impl CityAction {
             music_to: None,
             boss: Boss::idle(),
             boss_anim: Animator::new(boss_moves(BOSS_MUTANT)),
-            // The companion (meta round M2): the save's equipped
-            // companion stands at the hero's shoulder from the
-            // title scene on; `reset_field` re-resolves her per run.
-            companion: Companion::new(),
-            companion_anim: Animator::new(companion_moves(&COMPANION_DEFS[COMP_MEGAN])),
-            companion_idx: Some(COMP_MEGAN),
-            companion_heal_pending: false,
-            aura_on: false,
-            last_combat_t: f32::NEG_INFINITY,
-            companion_bolt_ids: std::collections::HashSet::new(),
-            companion_casts: 0,
-            companion_heals: 0,
-            companion_bolts: 0,
-            // The showcase's extra followers (2026-11-21):
-            // Nightshade mirrored to the hero's RIGHT shoulder
-            // (the primary station mirrored), Leonard on the
-            // long station directly behind. Placed for real by
-            // `resolve_companion` when a showcase opens; inert in
-            // every shipped session.
-            showcase_mates: [
-                ShowcaseMate {
-                    idx: COMP_NIGHTSHADE,
-                    core: Companion::with_spec(CompanionSpec {
-                        anchor_side: -COMPANION_SPEC.anchor_side,
-                        ..COMPANION_SPEC
-                    }),
-                    anim: Animator::new(companion_moves(&COMPANION_DEFS[COMP_NIGHTSHADE])),
-                },
-                ShowcaseMate {
-                    idx: COMP_LEONARD,
-                    core: Companion::with_spec(CompanionSpec {
-                        anchor_dist: 2.9,
-                        anchor_side: 0.0,
-                        ..COMPANION_SPEC
-                    }),
-                    anim: Animator::new(companion_moves(&COMPANION_DEFS[COMP_LEONARD])),
-                },
-            ],
             boss_rng: Rng::new(11 ^ BOSS_SEED_XOR),
             stage_clear: false,
             stage: 0,
             run_loop: 1,
             bg_exp: false,
-            showcase: false,
+            arena: false,
+            arena_picking: false,
+            arena_difficulty: 0,
+            arena_shop: false,
+            arena_rest_t: 0.0,
+            fps: false,
+            fps_yaw: std::f32::consts::PI,
+            fps_pitch: 0.0,
+            fps_look_id: None,
+            fps_look_last: (0.0, 0.0),
+            fps_fire_id: None,
+            fps_fire_t: 0.0,
+            fps_ammo: FPS_MAG,
+            fps_reload_t: 0.0,
+            fps_flash_t: 0.0,
+            fps_shots: 0,
+            fps_hits: 0,
+            fps_kills: 0,
+            fps_cleared: false,
+            boss_anchor: BOSSES[BOSS_MUTANT].spawn_at,
             progress: Progress::new(STAGES.len(), "best_score", Better::Higher).with_places(0),
             meta,
             upgrade_table,
@@ -7465,18 +7470,6 @@ impl CityAction {
             blasts: Vec::new(),
             arcs: Vec::new(),
             fx: FxPool::new(magic_fx_spec(), 0x5eed_f00d),
-            floats: Floats::new(FloatStyle {
-                secs: 1.15,
-                rise: 1.0,
-                size: 27.0,
-                pop: 0.35,
-            }),
-            companion_floats: Floats::new(FloatStyle {
-                secs: 0.9,
-                rise: 0.8,
-                size: 19.0,
-                pop: 0.35,
-            }),
             atmo_fx: FxPool::new(atmo_fx_spec(), ATMO_SEED),
             atmo_emitters: AmbientEmitters::new(atmo_emitters(), ATMO_SEED ^ 0x51ab),
             atmo_t: 0.0,
@@ -7523,9 +7516,6 @@ impl CityAction {
             // fresh wallet with the campaign intact.
             let all_clear = g.progress.cleared >= STAGES.len();
             g.meta.load(save, &g.spec.meta, &g.upgrade_table, all_clear);
-            // The title scene's companion is the save's equipped
-            // one, standing at the hero's shoulder.
-            g.resolve_companion();
         }
         g.stage = g.progress.reached() - 1;
         // The BG-look experiment switch: the page merges `?look=bg`
@@ -7536,17 +7526,23 @@ impl CityAction {
             g.bg_exp = true;
             g.build_doc();
         }
-        // The companion showcase switch: the page merges
-        // `?look=companions` into the world root the same way.
-        // The diorama always plays stage 1 with the full trio, so
-        // pin the stage and re-resolve the follower under the
-        // showcase rule (Megan primary, the mates placed), then
-        // rebuild the document so the title scene already stands
-        // all three at the hero's shoulders.
-        if value.get("look").and_then(|v| v.as_str()) == Some("companions") {
-            g.showcase = true;
+        // The arena switch: the page merges `?look=arena` into the
+        // world root the same way. The arena always plays stage 1's
+        // ground under its own tighter bounds, and — unlike the
+        // experiment session above — DOES write its save: the
+        // wallet it earns into is the campaign's own.
+        if value.get("look").and_then(|v| v.as_str()) == Some("arena") {
+            g.arena = true;
             g.stage = 0;
-            g.resolve_companion();
+            g.build_doc();
+        }
+        // The FPS spike switch: the page merges `?look=fps` the
+        // same way. Stage 1's streets, an eye-level camera — and,
+        // like the experiment session above, it never writes the
+        // campaign's save (see `save_json`).
+        if value.get("look").and_then(|v| v.as_str()) == Some("fps") {
+            g.fps = true;
+            g.stage = 0;
             g.build_doc();
         }
         Ok(g)
@@ -7666,6 +7662,78 @@ impl CityAction {
         }
     }
 
+    /// The playable half size of the session in play: the spec's
+    /// map half in the campaign; the arena's tightened bounds in
+    /// an arena session. Every gameplay clamp (hero, crowd, boss,
+    /// spawns, drops, bolts) reads this; the drawn ground keeps
+    /// the full map — the arena is a fence inside stage 1's
+    /// streets, not a smaller world.
+    fn play_half(&self) -> f32 {
+        if self.arena {
+            self.spec.arena.half
+        } else {
+            self.spec.half
+        }
+    }
+
+    /// The arena run's difficulty row (the beat's pick, clamped
+    /// to the table). Only read while `arena` is set.
+    fn arena_diff(&self) -> &ArenaDifficulty {
+        let n = self.spec.arena.difficulties.len();
+        &self.spec.arena.difficulties[self.arena_difficulty.min(n - 1)]
+    }
+
+    /// The difficulty's crowd HP factor (1.0 outside the arena):
+    /// composes onto the stage/loop HP channel in `write_kind`.
+    fn arena_hp_mult(&self) -> f32 {
+        if self.arena {
+            self.arena_diff().hp_mult
+        } else {
+            1.0
+        }
+    }
+
+    /// The difficulty's enemy damage factor (1.0 outside the
+    /// arena): composes at the grab and boss strike sites.
+    fn arena_dmg_mult(&self) -> f32 {
+        if self.arena {
+            self.arena_diff().dmg_mult
+        } else {
+            1.0
+        }
+    }
+
+    /// The difficulty's crowd speed factor (1.0 outside the
+    /// arena): composes onto the stage/loop speed channel.
+    fn arena_speed_mult(&self) -> f32 {
+        if self.arena {
+            self.arena_diff().speed_mult
+        } else {
+            1.0
+        }
+    }
+
+    /// The difficulty's field-count step (0 outside the arena):
+    /// composes onto the tier count in `active_target`.
+    fn arena_count_add(&self) -> i32 {
+        if self.arena {
+            self.arena_diff().count_add
+        } else {
+            0
+        }
+    }
+
+    /// The difficulty's boss HP factor (1.0 outside the arena):
+    /// composes onto the stage/loop boss HP channel in
+    /// `spawn_boss`.
+    fn arena_boss_hp_mult(&self) -> f32 {
+        if self.arena {
+            self.arena_diff().boss_hp_mult
+        } else {
+            1.0
+        }
+    }
+
     /// The street track a stage's run starts on: the shipped
     /// Harlem/Lenox alternation on stage 1 (run 1, 3, 5… is Harlem
     /// Night), a fixed track on the later stages.
@@ -7688,7 +7756,7 @@ impl CityAction {
     /// stage's own multipliers for enemy stats, the §1.2 total for
     /// coins, the filed total for score — so no channel ever sees
     /// the loop factor twice, and the hero-side channels (passives,
-    /// ★, upgrades, the companion's aura) never see it at all.
+    /// ★, upgrades) never see it at all.
     fn loop_factors(&self) -> LoopFactors {
         let l = &self.spec.meta.loops;
         let above = self.run_loop.saturating_sub(1);
@@ -7744,21 +7812,28 @@ impl CityAction {
         }
         self.run_recorded = true;
         let score = self.run_score();
-        if cleared {
-            self.run_new_best = self.progress.clear(self.stage, score as f32);
-            // The loop unlock (META-DESIGN §6.1): clearing the last
-            // stage at loop N opens loop N+1, campaign-wide. It
-            // lands here, at the final-boss kill, beside the stage
-            // unlock itself — a death inside the clear beat cannot
-            // take it back.
-            if self.stage + 1 >= STAGES.len() {
-                self.meta.loop_level = self.meta.loop_level.max(self.run_loop + 1).min(99);
+        // An arena run files nothing in the campaign (arena
+        // round): no stage clear, no stage best, no loop unlock —
+        // the arena is its own session shape over the same
+        // streets. Only the meta credit below lands, exactly as
+        // for any run.
+        if !self.arena {
+            if cleared {
+                self.run_new_best = self.progress.clear(self.stage, score as f32);
+                // The loop unlock (META-DESIGN §6.1): clearing the last
+                // stage at loop N opens loop N+1, campaign-wide. It
+                // lands here, at the final-boss kill, beside the stage
+                // unlock itself — a death inside the clear beat cannot
+                // take it back.
+                if self.stage + 1 >= STAGES.len() {
+                    self.meta.loop_level = self.meta.loop_level.max(self.run_loop + 1).min(99);
+                }
+            } else if (score as f32) > self.progress.record(self.stage).unwrap_or(0.0) {
+                let mut v = self.progress.to_value();
+                v["best_score"][self.stage] = json!(score);
+                self.progress.load(&v);
+                self.run_new_best = true;
             }
-        } else if (score as f32) > self.progress.record(self.stage).unwrap_or(0.0) {
-            let mut v = self.progress.to_value();
-            v["best_score"][self.stage] = json!(score);
-            self.progress.load(&v);
-            self.run_new_best = true;
         }
         // The meta credit rides the same once-per-run hook (META-
         // DESIGN §1.2): a clear (recorded at the final-boss kill)
@@ -7788,6 +7863,10 @@ impl CityAction {
     /// either way). `Progress::clear` keeps the better value, so
     /// a beat that adds nothing changes nothing.
     fn finalize_best(&mut self) {
+        // Arena runs file no stage best (see `record_run`).
+        if self.arena {
+            return;
+        }
         if !self.run_recorded {
             return;
         }
@@ -7843,58 +7922,6 @@ impl CityAction {
             .and_then(|e| e.weapon)
             .filter(|&i| i < WEAPONS.len())
             .unwrap_or(W_STANDARD)
-    }
-
-    /// Resolve the save's equipped companion into the follower
-    /// state (meta round M2): her defs index, her animator, her
-    /// place at the hero's shoulder, and the run's companion
-    /// counters back to zero. An equipped id the defs table does
-    /// not know (a save from a newer build) brings nobody rather
-    /// than guessing. Ownership is NOT re-checked here: the
-    /// catalog only equips what the wallet owns, and the sanitizer
-    /// already dropped unowned equips at load.
-    fn resolve_companion(&mut self) {
-        // The showcase (2026-11-21) walks Megan in the primary
-        // slot whatever the save equips — she is the healer, the
-        // role whose state the primary slot's machinery carries
-        // (the pending heal) — and Nightshade and Leonard walk
-        // as the mates. The save itself is never touched: the
-        // override lives only in this session's resolution.
-        let equipped = if self.showcase {
-            Some(COMPANION_DEFS[COMP_MEGAN].id)
-        } else {
-            self.meta.equipped_companion.as_deref()
-        };
-        self.companion_idx = equipped.and_then(|id| COMPANION_DEFS.iter().position(|d| d.id == id));
-        if let Some(idx) = self.companion_idx {
-            self.companion_anim = Animator::new(companion_moves(&COMPANION_DEFS[idx]));
-        }
-        self.companion.place(self.hero, self.face);
-        self.companion_heal_pending = false;
-        self.floats.clear();
-        self.companion_floats.clear();
-        self.aura_on = false;
-        self.last_combat_t = f32::NEG_INFINITY;
-        self.companion_bolt_ids.clear();
-        self.companion_casts = 0;
-        self.companion_heals = 0;
-        self.companion_bolts = 0;
-        self.place_showcase_mates();
-    }
-
-    /// Put the showcase's two extra followers on their stations
-    /// at the hero's shoulders (2026-11-21): Nightshade mirrored
-    /// to his right, Leonard on the long station behind. A no-op
-    /// outside a showcase session, so every resolve in the
-    /// shipped game leaves the mates exactly where they were
-    /// constructed — unstepped, undrawn, unseen.
-    fn place_showcase_mates(&mut self) {
-        if !self.showcase {
-            return;
-        }
-        for m in self.showcase_mates.iter_mut() {
-            m.core.place(self.hero, self.face);
-        }
     }
 
     /// The owned ★ tier of the weapon in hand (0 when its catalog
@@ -8013,6 +8040,503 @@ impl CityAction {
         crate::mixer::cue_sfx("go");
     }
 
+    /// A difficulty card tapped on the arena beat: rebuild the
+    /// field under that row and let the run begin — the arena
+    /// twin of `pick_stage`, with the difficulty standing where
+    /// the stage stood.
+    pub fn pick_difficulty(&mut self, i: usize) {
+        if !self.arena_picking || i >= self.spec.arena.difficulties.len() {
+            return;
+        }
+        self.arena_difficulty = i;
+        self.arena_picking = false;
+        self.arena_shop = false;
+        self.reset_field();
+        crate::mixer::cue_sfx("go");
+    }
+
+    // ---------------------------------------------------------------
+    // The FPS spike (fps round, 2026-11-24): a stripped session on
+    // stage 1's streets — an eye-level camera, a drag look, a
+    // hitscan blaster and four cop zombies that walk at the hero.
+    // Its one question is whether the first-person view lifts the
+    // at-a-glance quality on current stock. Nothing in this section
+    // runs when `fps` is false, and the campaign's systems (tiers,
+    // bosses, missions, cards, meta) are never touched by it.
+    // ---------------------------------------------------------------
+
+    /// The eye position: over the hero's feet at head height.
+    fn fps_eye(&self) -> [f32; 3] {
+        [self.hero.0, FPS_EYE_H, self.hero.1]
+    }
+
+    /// Lay out the spike's field: the campaign crowd parked away,
+    /// four cop zombies standing in the street ahead of the hero.
+    /// He spawns at (0, 6) looking down -Z (yaw π), so the spots
+    /// sit inside the first frame's view cone. The crowd's walk is
+    /// 1.9 m/s, so the spots stand 7–18 m out: the nearest needs
+    /// ~3 s to reach grab range, which is the window the picture
+    /// is judged in — the first served capture, with the nearest
+    /// spot 3.9 m out, had a zombie under the eye in ~1.5 s.
+    fn reset_fps_field(&mut self) {
+        self.reset_field();
+        self.fps_yaw = std::f32::consts::PI;
+        self.fps_pitch = 0.0;
+        self.face = self.fps_yaw;
+        self.fps_look_id = None;
+        self.fps_fire_id = None;
+        self.fps_fire_t = 0.0;
+        self.fps_ammo = FPS_MAG;
+        self.fps_reload_t = 0.0;
+        self.fps_flash_t = 0.0;
+        self.fps_shots = 0;
+        self.fps_hits = 0;
+        self.fps_kills = 0;
+        self.fps_cleared = false;
+        for i in 0..MAX_CROWD {
+            self.crowd[i].parked = true;
+            self.crowd[i].home = None;
+            let bi = Self::body_idx(i);
+            self.bodies[bi].state = BodyState::Dead;
+            self.bodies[bi].hp = 0.0;
+        }
+        const SPOTS: [(f32, f32); FPS_ZOMBIES] =
+            [(-0.8, -1.0), (1.2, -4.5), (-1.8, -8.0), (2.0, -11.5)];
+        for (i, &(x, z)) in SPOTS.iter().enumerate() {
+            self.write_kind(i, KIND_COP);
+            let bi = Self::body_idx(i);
+            self.bodies[bi].revive(x, z);
+            self.crowd[i].parked = false;
+            self.crowd[i].death_t = 0.0;
+        }
+    }
+
+    /// One step of the spike: walk with the stick (camera-
+    /// relative), fire while the trigger is held, and walk the
+    /// zombies at the hero. The zombies never hurt the hero here —
+    /// the spike judges the picture, not a fight — they lunge in
+    /// grab range and fall when shot.
+    fn step_fps(&mut self, dt: f32) {
+        self.t += dt;
+        self.fps_flash_t = (self.fps_flash_t - dt).max(0.0);
+        self.fps_fire_t = (self.fps_fire_t - dt).max(0.0);
+        if self.fps_reload_t > 0.0 {
+            self.fps_reload_t -= dt;
+            if self.fps_reload_t <= 0.0 {
+                self.fps_reload_t = 0.0;
+                self.fps_ammo = FPS_MAG;
+            }
+        }
+        // Movement: the stick's screen vector turns into the
+        // camera's ground plane. Screen up is the look direction
+        // (sin yaw, cos yaw); screen right is the view basis'
+        // right, (-cos yaw, sin yaw) — `game_core::view`'s own
+        // cross product for this forward.
+        let dir = self.input_dir();
+        let (sy, cy) = (self.fps_yaw.sin(), self.fps_yaw.cos());
+        let wish = (-cy * dir.0 - sy * dir.1, sy * dir.0 - cy * dir.1);
+        let wl = (wish.0 * wish.0 + wish.1 * wish.1).sqrt();
+        if wl > 1e-4 {
+            let step = self.spec.speed * dt / wl.max(1.0);
+            self.hero.0 += wish.0 * step;
+            self.hero.1 += wish.1 * step;
+        }
+        let half = self.play_half();
+        let m = half - self.spec.radius;
+        self.hero.0 = self.hero.0.clamp(-m, m);
+        self.hero.1 = self.hero.1.clamp(-m, m);
+        push_out_of_blocks(&mut self.hero.0, &mut self.hero.1, self.spec.radius);
+        self.face = self.fps_yaw;
+        self.bodies[0].x = self.hero.0;
+        self.bodies[0].z = self.hero.1;
+        self.bodies[0].facing = self.fps_yaw;
+        // Fire: the disc's pointer or the host's melee channel
+        // (the J key lands there) — one trigger either way.
+        let held = self.fps_fire_id.is_some() || self.buttons.held(ActionId::Melee);
+        if held && !self.fps_cleared && self.fps_fire_t <= 0.0 && self.fps_reload_t <= 0.0 {
+            if self.fps_ammo == 0 {
+                self.fps_reload_t = FPS_RELOAD_SECS;
+            } else {
+                self.fps_fire();
+            }
+        }
+        // The zombies: the dead fall (their pose clock runs), the
+        // living walk at the hero and lunge in grab range — the
+        // crowd's own walk cycle and grab pose carry both.
+        for i in 0..FPS_ZOMBIES {
+            if self.crowd[i].parked {
+                continue;
+            }
+            let bi = Self::body_idx(i);
+            if self.bodies[bi].state == BodyState::Dead {
+                self.crowd[i].death_t += dt;
+                continue;
+            }
+            self.bodies[bi].integrate(dt);
+            if self.bodies[bi].state != BodyState::Active {
+                continue;
+            }
+            let dx = self.hero.0 - self.bodies[bi].x;
+            let dz = self.hero.1 - self.bodies[bi].z;
+            let d = (dx * dx + dz * dz).sqrt();
+            let kind = &ENEMY_KINDS[self.crowd[i].kind];
+            let grab = kind.grab_range;
+            self.bodies[bi].facing = dx.atan2(dz);
+            if d > grab {
+                let sp = self.spec.zombie_speed * kind.speed_x * self.crowd[i].pace;
+                self.bodies[bi].x += dx / d * sp * dt;
+                self.bodies[bi].z += dz / d * sp * dt;
+                self.crowd[i].phase += dt * 5.2 * self.crowd[i].pace;
+            } else {
+                self.crowd[i].phase += dt * 2.6 * self.crowd[i].pace;
+            }
+            let zr = self.spec.zombie_radius;
+            let b = &mut self.bodies[bi];
+            push_out_of_blocks(&mut b.x, &mut b.z, zr);
+            b.x = b.x.clamp(-half, half);
+            b.z = b.z.clamp(-half, half);
+        }
+    }
+
+    /// One hitscan shot: the nearest zombie capsule on the eye's
+    /// ray takes the hit — unless a building stands between the
+    /// hero and the touch point, in which case the wall eats it.
+    /// The hit itself is the shared combat part's, so the zombie
+    /// flashes, staggers and falls exactly as it does up top.
+    fn fps_fire(&mut self) {
+        self.fps_ammo -= 1;
+        self.fps_fire_t = FPS_FIRE_SECS;
+        self.fps_flash_t = FPS_FLASH_SECS;
+        self.fps_shots += 1;
+        let eye = self.fps_eye();
+        let dir = fps_look_dir(self.fps_yaw, self.fps_pitch);
+        let mut best: Option<(usize, f32)> = None;
+        for i in 0..FPS_ZOMBIES {
+            if self.crowd[i].parked {
+                continue;
+            }
+            let bi = Self::body_idx(i);
+            let b = &self.bodies[bi];
+            if !b.alive() {
+                continue;
+            }
+            let center = [b.x, b.hurt_height * 0.5, b.z];
+            if let Some(t) = fps_ray_hit_t(eye, dir, center, b.hurt_radius, b.hurt_height * 0.5) {
+                if best.is_none_or(|(_, old)| t < old) {
+                    best = Some((i, t));
+                }
+            }
+        }
+        if let Some((i, t)) = best {
+            let hx = eye[0] + dir[0] * t;
+            let hz = eye[2] + dir[2] * t;
+            // Buildings occlude: the kit's own street test decides
+            // whether the shot reaches the zombie or stops at a
+            // wall on the way.
+            if !segment_blocked(self.hero.0, self.hero.1, hx, hz) {
+                let bi = Self::body_idx(i);
+                let def = crate::game_core::combat::AttackDef {
+                    knockback: 2.0,
+                    hitstop: 0.0,
+                    hitstun: 0.25,
+                    poise_damage: 0.0,
+                    ..crate::game_core::combat::AttackDef::sector(1.0, 180.0, FPS_GUN_DAMAGE)
+                };
+                let dx = self.bodies[bi].x - self.hero.0;
+                let dz = self.bodies[bi].z - self.hero.1;
+                let dl = (dx * dx + dz * dz).sqrt().max(1e-4);
+                let now = self.t;
+                let ev = crate::game_core::combat::apply_hit(
+                    &mut self.bodies[bi],
+                    &def,
+                    (dx / dl, dz / dl),
+                    now,
+                );
+                if ev.is_some() {
+                    self.fps_hits += 1;
+                    crate::mixer::cue_sfx("hit");
+                    if self.bodies[bi].state == BodyState::Dead {
+                        self.fps_kills += 1;
+                        self.crowd[i].death_t = 0.0;
+                        if self.fps_kills as usize >= FPS_ZOMBIES {
+                            self.fps_cleared = true;
+                        }
+                    }
+                }
+            }
+        }
+        if self.fps_ammo == 0 {
+            self.fps_reload_t = FPS_RELOAD_SECS;
+        }
+    }
+
+    /// The FIRE disc: the shipped layout's ranged (MAGIC) disc,
+    /// centre and radius, so the thumb finds the trigger where
+    /// the magic button already lives.
+    fn fps_fire_layout(&self, w: f32, h: f32) -> BtnDisc {
+        let (_, ranged) = self.btn_layout(w, h);
+        ranged
+    }
+
+    /// The spike's touch routing (fps round): a press on the FIRE
+    /// disc holds the trigger, a press on the left half lands the
+    /// move stick, and any other press starts the look drag. Each
+    /// role keeps its own pointer, so the three never steal from
+    /// each other — the drag-look test pins exactly that.
+    fn fps_touch(&mut self, ev: PointerEvent, w: f32, h: f32) {
+        match ev.phase {
+            PointerPhase::Begin => {
+                if self.live_pointers.contains(&ev.id) {
+                    return;
+                }
+                self.live_pointers.push(ev.id);
+                // The clear banner's tap restarts the street.
+                if self.fps_cleared {
+                    self.reset_fps_field();
+                    return;
+                }
+                let (fc, fr) = self.fps_fire_layout(w, h);
+                let d_fire = ((ev.x - fc.0).powi(2) + (ev.y - fc.1).powi(2)).sqrt();
+                if d_fire <= fr * 1.35 {
+                    if self.fps_fire_id.is_none() {
+                        self.fps_fire_id = Some(ev.id);
+                    }
+                } else if ev.x < w * 0.5 && self.finger_id.is_none() {
+                    self.finger_id = Some(ev.id);
+                    self.finger = Some((ev.x, ev.y));
+                    // The base is pinned at the MOVE slot
+                    // (「土台固定」), like the main game's stick.
+                    self.base = self.stick_rest(w, h);
+                } else if self.fps_look_id.is_none() {
+                    self.fps_look_id = Some(ev.id);
+                    self.fps_look_last = (ev.x, ev.y);
+                }
+            }
+            PointerPhase::Move => {
+                if Some(ev.id) == self.finger_id {
+                    self.finger = Some((ev.x, ev.y));
+                    // The base stays pinned (「土台固定」); only
+                    // the knob travels.
+                } else if Some(ev.id) == self.fps_look_id {
+                    let dx = ev.x - self.fps_look_last.0;
+                    let dy = ev.y - self.fps_look_last.1;
+                    self.fps_look_last = (ev.x, ev.y);
+                    // Drag right turns the view right: with this
+                    // kit's basis (right = (-cos yaw, sin yaw)) a
+                    // rightward turn is a falling yaw.
+                    self.fps_yaw -= dx * FPS_LOOK_SENS;
+                    self.fps_pitch =
+                        (self.fps_pitch - dy * FPS_LOOK_SENS).clamp(FPS_PITCH_MIN, FPS_PITCH_MAX);
+                }
+            }
+            PointerPhase::End | PointerPhase::Cancel => {
+                self.live_pointers.retain(|&p| p != ev.id);
+                if Some(ev.id) == self.finger_id {
+                    self.finger = None;
+                    self.finger_id = None;
+                }
+                if Some(ev.id) == self.fps_look_id {
+                    self.fps_look_id = None;
+                }
+                if Some(ev.id) == self.fps_fire_id {
+                    self.fps_fire_id = None;
+                }
+            }
+        }
+    }
+
+    /// The spike's HUD (fps round): a crosshair, the stick, the
+    /// FIRE disc and two readouts — rounds left and zombies down —
+    /// plus the clear banner. ASCII labels only: the kit font's
+    /// subset is the gate every label here passes.
+    fn hud_fps(&self, w: f32, h: f32, s: f32) -> DrawList {
+        let mut list = DrawList::default();
+        let cx = w * 0.5;
+        let cy = h * 0.5;
+        // The crosshair: a centre dot and four ticks.
+        let ink = [240, 244, 248, 235];
+        let gap = 7.0 * s;
+        let len = 11.0 * s;
+        let th = 2.0 * s;
+        list.quads
+            .push(Quad::new(cx - th * 0.5, cy - th * 0.5, th, th, ink));
+        for (x, y, qw, qh) in [
+            (cx - gap - len, cy - th * 0.5, len, th),
+            (cx + gap, cy - th * 0.5, len, th),
+            (cx - th * 0.5, cy - gap - len, th, len),
+            (cx - th * 0.5, cy + gap, th, len),
+        ] {
+            list.quads.push(Quad::new(x, y, qw, qh, ink));
+        }
+        // The stick, drawn by the shared part like everywhere else.
+        let rad = self.stick_radius(w, h);
+        let look = stick::StickLook::default();
+        match self.finger {
+            Some(f) => stick::draw(
+                &mut list,
+                self.base,
+                stick::knob(self.base, f, rad),
+                rad,
+                s,
+                true,
+                &look,
+            ),
+            None => {
+                let c = self.stick_rest(w, h);
+                stick::draw(&mut list, c, c, rad, s, false, &look);
+            }
+        }
+        // The FIRE disc on the ranged button's spot: bright while
+        // held, greyed with its RELOAD label while the magazine
+        // refills itself.
+        let (fc, fr) = self.fps_fire_layout(w, h);
+        let held = self.fps_fire_id.is_some() || self.buttons.held(ActionId::Melee);
+        let reloading = self.fps_reload_t > 0.0;
+        let fill = if reloading {
+            [70, 76, 84, 190]
+        } else if held {
+            [255, 120, 60, 235]
+        } else {
+            [196, 52, 40, 205]
+        };
+        let mut disc = Quad::new(fc.0 - fr, fc.1 - fr, fr * 2.0, fr * 2.0, fill);
+        disc.radius = fr;
+        list.quads.push(disc);
+        let label = if reloading { "RELOAD" } else { "FIRE" };
+        list.texts.push(
+            TextQuad::new(label, fc.0, fc.1, 17.0 * s, [255, 244, 230, 255])
+                .aligned(TextAlign::Center),
+        );
+        // The readouts: downs on the left, rounds on the right.
+        list.texts.push(
+            TextQuad::new(
+                &format!("DOWN {}/{}", self.fps_kills, FPS_ZOMBIES),
+                14.0 * s,
+                16.0 * s,
+                17.0 * s,
+                [240, 244, 248, 255],
+            )
+            .aligned(TextAlign::Left),
+        );
+        list.texts.push(
+            TextQuad::new(
+                &format!("AMMO {}/{}", self.fps_ammo, FPS_MAG),
+                w - 14.0 * s,
+                16.0 * s,
+                17.0 * s,
+                [240, 244, 248, 255],
+            )
+            .aligned(TextAlign::Right),
+        );
+        if self.fps_cleared {
+            list.texts.push(
+                TextQuad::new("CLEAR", cx, cy - 92.0 * s, 44.0 * s, [255, 214, 120, 255])
+                    .aligned(TextAlign::Center),
+            );
+            list.texts.push(
+                TextQuad::new(
+                    "TAP TO RETRY",
+                    cx,
+                    cy - 52.0 * s,
+                    18.0 * s,
+                    [240, 244, 248, 255],
+                )
+                .aligned(TextAlign::Center),
+            );
+        }
+        list
+    }
+
+    /// The viewmodel (fps round): the blaster rides the eye through
+    /// the same per-frame prop channel the ULT's giant sword uses —
+    /// anchored low-right of the look direction, pitched with the
+    /// view. The model's own bounds are 0.80 m of barrel around a
+    /// grip-side origin, so it rides at 0.6 scale with its origin
+    /// 0.55 m out: the stock then clears the renderer's 0.2 m near
+    /// plane instead of being clipped into a slab by it (the first
+    /// served capture showed exactly that slab). Without the model
+    /// mounted, two dark boxes stand in, the same primitive-fallback
+    /// honesty as the walkers. The muzzle flash is a hot little
+    /// sphere at the muzzle while the shot is fresh.
+    fn fps_gun_props(&self, doc: &mut WorldDoc) {
+        let eye = self.fps_eye();
+        let dir = fps_look_dir(self.fps_yaw, self.fps_pitch);
+        let right = [-self.fps_yaw.cos(), 0.0, self.fps_yaw.sin()];
+        let pos = [
+            eye[0] + dir[0] * 0.55 + right[0] * 0.2,
+            eye[1] + dir[1] * 0.55 - 0.18,
+            eye[2] + dir[2] * 0.55 + right[2] * 0.2,
+        ];
+        let yaw = dir[0].atan2(dir[2]);
+        if glb_ready(BLASTER_GLB) {
+            let mut gun = glb_prop(
+                "fps-gun",
+                BLASTER_GLB,
+                "fps_gun",
+                pos,
+                [0.6, 0.6, 0.6],
+                [255, 255, 255],
+                0.0,
+                None,
+            );
+            gun.yaw = yaw;
+            gun.pitch = self.fps_pitch;
+            doc.props.push(gun);
+        } else {
+            let mut body = prop(
+                "fps-gun-body",
+                "box",
+                "fps_gun_body",
+                pos,
+                [0.09, 0.13, 0.34],
+                [38, 40, 46],
+                0.0,
+                0.7,
+                0.2,
+            );
+            body.yaw = yaw;
+            body.pitch = self.fps_pitch;
+            doc.props.push(body);
+            let muzzle = [
+                pos[0] + dir[0] * 0.15,
+                pos[1] + dir[1] * 0.15 + 0.03,
+                pos[2] + dir[2] * 0.15,
+            ];
+            let mut barrel = prop(
+                "fps-gun-barrel",
+                "box",
+                "fps_gun_barrel",
+                muzzle,
+                [0.045, 0.045, 0.2],
+                [24, 25, 30],
+                0.0,
+                0.7,
+                0.2,
+            );
+            barrel.yaw = yaw;
+            barrel.pitch = self.fps_pitch;
+            doc.props.push(barrel);
+        }
+        if self.fps_flash_t > 0.0 {
+            let tip = [
+                pos[0] + dir[0] * 0.31,
+                pos[1] + dir[1] * 0.31 + 0.03,
+                pos[2] + dir[2] * 0.31,
+            ];
+            doc.props.push(prop(
+                "fps-flash",
+                "sphere",
+                "fps_flash",
+                tip,
+                [0.09, 0.09, 0.09],
+                [255, 205, 105],
+                2.2,
+                0.4,
+                0.0,
+            ));
+        }
+    }
+
     /// Has any run ever been recorded on this campaign — a clear, a
     /// stage best, a coin earned? The meta round opens the select
     /// beat (the catalog's home) once there is anything to spend or
@@ -8037,33 +8561,6 @@ impl CityAction {
         let (id, price) = (entry.id.clone(), entry.price);
         if self.meta.owns(&id) {
             self.meta.equipped_weapon = id;
-            crate::mixer::cue_sfx("go");
-            return;
-        }
-        if self.meta.coins < price {
-            self.catalog_notice = CATALOG_NOTICE_SECS;
-            return;
-        }
-        self.meta.coins -= price;
-        self.meta.own(&id);
-        crate::mixer::cue_sfx("pickup_heal");
-    }
-
-    /// A tap on a companion row (META-DESIGN §2.5): the arsenal's
-    /// rule in the third section — an unowned row buys (instant
-    /// and permanent), an owned row brings her (equips her for the
-    /// next runs). Buying never brings: owning and bringing are
-    /// separate choices, as with the swords. The change is in the
-    /// save by `save_json`'s next poll; the NEXT run fields her
-    /// (`reset_field` re-resolves), the title scene follows on its
-    /// next load.
-    fn catalog_tap_companion(&mut self, entry_idx: usize) {
-        let Some(entry) = self.spec.meta.catalog.get(entry_idx) else {
-            return;
-        };
-        let (id, price) = (entry.id.clone(), entry.price);
-        if self.meta.owns(&id) {
-            self.meta.equipped_companion = Some(id);
             crate::mixer::cue_sfx("go");
             return;
         }
@@ -8165,12 +8662,29 @@ impl CityAction {
                 if let Some(ei) = row.entry {
                     self.catalog_tap_weapon(ei);
                 }
-                if let Some(ci) = row.companion {
-                    self.catalog_tap_companion(ci);
-                }
                 if let Some(ui) = row.upgrade {
                     self.catalog_tap_upgrade(ui);
                 }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Route one tap on the arena shop (the layout the painter
+    /// drew): a row buys that upgrade's next level through the
+    /// catalog's own tap, BACK closes the shop. Stats only — the
+    /// shop has no other rows to sell.
+    fn arena_shop_tap(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
+        let (rows, back) = arena_shop_layout(w, h, self.upgrade_table.rows().len());
+        let inside = |r: &[f32; 4]| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
+        if inside(&back) {
+            self.arena_shop = false;
+            return true;
+        }
+        for (i, r) in rows.iter().enumerate() {
+            if inside(r) {
+                self.catalog_tap_upgrade(i);
                 return true;
             }
         }
@@ -8209,11 +8723,14 @@ impl CityAction {
                     // the run's loop adds its own on the same channel
                     // (M3) — the MAX_CROWD clamp below still bounds
                     // the field, so the two adds together can never
-                    // field more than the proven pool holds.
+                    // field more than the proven pool holds. The
+                    // arena difficulty's step rides the same channel
+                    // (0 outside the arena).
                     (TIERS[self.tier].count as i32
                         + self.stage_def().count_add
-                        + self.loop_factors().count_add)
-                        .max(0) as usize
+                        + self.loop_factors().count_add
+                        + self.arena_count_add())
+                    .max(0) as usize
                 }
             }
         };
@@ -8232,7 +8749,7 @@ impl CityAction {
 
     fn spawn_point(&mut self) -> (f32, f32) {
         // On a ring around the hero (the survivor's spawn shape), off buildings.
-        let lim = self.spec.half - 1.5;
+        let lim = self.play_half() - 1.5;
         for _ in 0..8 {
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             let mut r = self.rng.range(14.0, 19.0);
@@ -8306,6 +8823,21 @@ impl CityAction {
         }
     }
 
+    /// Where item spot `i` stands in this session: its street
+    /// spot in the campaign; in the arena the far spots fold
+    /// inside the fence, so every stocked heal stays reachable
+    /// inside the tightened bounds. Stocking and respawn both
+    /// read this, so a spot never migrates mid-run.
+    fn item_spot_pos(&self, i: usize) -> (f32, f32) {
+        let spot = &ITEM_SPOTS[i];
+        if self.arena {
+            let lim = self.play_half() - 1.0;
+            (spot.x.clamp(-lim, lim), spot.z.clamp(-lim, lim))
+        } else {
+            (spot.x, spot.z)
+        }
+    }
+
     fn reset_field(&mut self) {
         self.rng = Rng::new(self.spec.seed);
         self.t = 0.0;
@@ -8321,10 +8853,10 @@ impl CityAction {
         // The run's loop is the save's selected loop, captured here
         // so nothing can move a run's difficulty mid-run (M3). A
         // BG-look session borrows stage 1's tuning wholesale, loops
-        // included: the experiment always plays loop 1. The
-        // companion showcase pins the same way — a diorama is not
-        // a campaign run at any loop.
-        self.run_loop = if self.bg_exp || self.showcase {
+        // included: the experiment always plays loop 1. An arena
+        // run pins too: its difficulty table is the run's whole
+        // scaling, and the loop factors would double-count it.
+        self.run_loop = if self.bg_exp || self.arena {
             1
         } else {
             self.meta.loop_sel.max(1)
@@ -8387,10 +8919,11 @@ impl CityAction {
         self.spot_timers = vec![None; ITEM_SPOTS.len()];
         self.pickups.clear();
         for (i, spot) in ITEM_SPOTS.iter().enumerate() {
+            let (sx, sz) = self.item_spot_pos(i);
             self.pickups.spawn(
                 spot.kind,
-                spot.x,
-                spot.z,
+                sx,
+                sz,
                 item_radius(spot.kind),
                 0.0,
                 None,
@@ -8412,12 +8945,14 @@ impl CityAction {
         // — an index read, never a model rebuild; the animator below
         // rebuilds on its rows exactly as it always has), no reward
         // cards up, no mission in flight, the first one a fresh 35
-        // seconds out on a fresh stream.
-        self.weapon_idx = self.meta_weapon_idx();
-        // The run's companion comes from the same save read: the
-        // follower re-resolves, re-places at the hero's shoulder,
-        // and her counters restart with the run.
-        self.resolve_companion();
+        // seconds out on a fresh stream. The arena keeps the
+        // standard sword all run (arena round): no catalog equip,
+        // no mission cards — the index is pinned, not read.
+        self.weapon_idx = if self.arena {
+            W_STANDARD
+        } else {
+            self.meta_weapon_idx()
+        };
         self.bosses_down_run = 0;
         self.last_coins = 0;
         self.cataloging = false;
@@ -8458,17 +8993,6 @@ impl CityAction {
             hb.status = Status::default();
             hb.invuln_on_hit = HERO_INVULN_SECS;
         }
-        if self.showcase {
-            // The diorama opens mid-fight (2026-11-21): the hero
-            // already scratched to the showcase fraction and the
-            // combat clock stamped as if the last blow just
-            // landed, so Megan's heal — gated on both — reads in
-            // the first seconds instead of waiting for the crowd
-            // to arrive. The crowd converging on the plaza keeps
-            // the window open from there.
-            self.bodies[0].hp = self.bodies[0].max_hp * SHOWCASE_HERO_HP_FRAC;
-            self.last_combat_t = 0.0;
-        }
         // Difficulty restarts with the run: tier T0, a fresh kind
         // stream, no pack half-rolled, no count override.
         self.stage_t = 0.0;
@@ -8481,6 +9005,8 @@ impl CityAction {
         self.boss = Boss::idle();
         self.boss_anim = Animator::new(boss_moves(BOSS_MUTANT));
         self.boss_rng = Rng::new(self.spec.seed ^ BOSS_SEED_XOR);
+        self.boss_anchor = BOSSES[BOSS_MUTANT].spawn_at;
+        self.arena_rest_t = 0.0;
         self.stage_clear = false;
         self.clear_beat = 0.0;
         self.boss_cam = 1.0;
@@ -8556,11 +9082,13 @@ impl CityAction {
         self.crowd[i].tele = None;
         self.crowd[i].cd_left = 0.0;
         self.crowd[i].poise_idle = 0.0;
-        let hp_mult = self.stage_def().hp_mult * self.loop_factors().hp;
+        let hp_mult = self.stage_def().hp_mult * self.loop_factors().hp * self.arena_hp_mult();
         let b = &mut self.bodies[Self::body_idx(i)];
         // The stage's HP multiplier (1.0 on stage 1: the shipped
         // kind table, untouched), with the run's loop multiplier
-        // composed on the same channel (M3; 1.0 at loop 1).
+        // composed on the same channel (M3; 1.0 at loop 1) and the
+        // arena difficulty's factor beside it (1.0 outside the
+        // arena).
         b.max_hp = k.hp * hp_mult;
         b.hurt_radius = k.hurt_radius;
         b.hurt_height = k.hurt_height;
@@ -8729,6 +9257,12 @@ impl CityAction {
                 break;
             }
         }
+        // The arena difficulty caps the ladder (arena round): a
+        // gentler pick never fields the top tiers, however long
+        // the run lasts.
+        if self.arena {
+            t = t.min(self.arena_diff().tier_cap);
+        }
         t
     }
 
@@ -8763,12 +9297,25 @@ impl CityAction {
                 // any run has been recorded, the beat also opens so
                 // the wallet can be spent in the catalog before the
                 // next run — the first run still starts at once.
-                // The showcase never waits on the beat: the diorama
-                // is stage 1 with the trio already chosen, and its
-                // catalog door would only spend a wallet the
-                // session never saves.
-                self.selecting =
-                    !self.showcase && (self.progress.can_pick() || self.has_run_history());
+                self.selecting = self.progress.can_pick() || self.has_run_history();
+                // The arena always opens on its own beat (arena
+                // round): title → difficulty → fighting, with no
+                // stage select and no catalog in between — the
+                // upgrades shop hangs off the beat itself. Even a
+                // first-ever arena session waits here: the pick
+                // IS the run's shape.
+                if self.arena {
+                    self.selecting = false;
+                    self.arena_picking = true;
+                    self.arena_shop = false;
+                }
+                // The FPS spike opens straight onto its street
+                // (fps round): no select beat of any kind — the
+                // field is rebuilt as the spike's own arrangement.
+                if self.fps {
+                    self.selecting = false;
+                    self.reset_fps_field();
+                }
             }
             FlowPhase::Pause => {
                 self.flow.resume();
@@ -8786,6 +9333,10 @@ impl CityAction {
         self.music_to = None;
         self.selecting = false;
         self.cataloging = false;
+        self.arena_picking = false;
+        self.arena_shop = false;
+        self.fps_look_id = None;
+        self.fps_fire_id = None;
         self.core.stats.alive = true;
         self.core.stats.score = 0;
         self.buttons.clear();
@@ -8798,6 +9349,8 @@ impl CityAction {
             self.finger = None;
             self.finger_id = None;
             self.magic_touch = None;
+            self.fps_look_id = None;
+            self.fps_fire_id = None;
             // Held fingers, latches and buffers never survive a pause
             // (the Dusk Horde stuck-input lesson).
             self.buttons.clear();
@@ -8872,7 +9425,7 @@ impl CityAction {
             let jz = self.kind_rng.range(-1.5, 1.5);
             let (mut x, mut z) = (a.0 + jx, a.1 + jz);
             push_out_of_blocks(&mut x, &mut z, ENEMY_KINDS[kind].hurt_radius);
-            let lim = self.spec.half - 1.0;
+            let lim = self.play_half() - 1.0;
             if self.pack_left == 0 {
                 self.pack_anchor = None;
             }
@@ -8895,8 +9448,6 @@ impl CityAction {
         self.core.juice.hitstop = self.core.juice.hitstop.max(0.06);
         self.core.juice.shake = self.core.juice.shake.max(0.10);
         self.hurt_flash = HURT_FLASH_SECS;
-        // Damage taken is combat (Megan's window, META-DESIGN §2.2).
-        self.last_combat_t = self.stage_t;
         if ev.fly {
             self.action = HeroAction::None;
             self.swing = None;
@@ -8904,23 +9455,10 @@ impl CityAction {
             self.hero_anim.act("hit_fly");
         }
         if !self.bodies[0].alive() && self.core.stats.alive {
-            if self.showcase {
-                // The diorama has no game over (2026-11-21): a
-                // hero who falls in the showcase gets back up on
-                // the spot at the showcase fraction, briefly
-                // untouchable, and the watching goes on — no
-                // result, no filing, nothing for the campaign to
-                // hear about.
-                let (hx, hz) = (self.bodies[0].x, self.bodies[0].z);
-                self.bodies[0].revive(hx, hz);
-                self.bodies[0].hp = self.bodies[0].max_hp * SHOWCASE_HERO_HP_FRAC;
-                self.bodies[0].invuln_until = self.t + 2.0;
-            } else {
-                self.hero_anim.act("die");
-                self.core.stats.death = "swarmed".into();
-                self.core.stats.alive = false;
-                self.core.juice.hitstop = self.core.juice.hitstop.max(0.35);
-            }
+            self.hero_anim.act("die");
+            self.core.stats.death = "swarmed".into();
+            self.core.stats.alive = false;
+            self.core.juice.hitstop = self.core.juice.hitstop.max(0.35);
         }
     }
 
@@ -8928,8 +9466,6 @@ impl CityAction {
     /// jump, a burn tick), so counting and drops live in exactly one
     /// place (v3 design §3.5). `id` is the killed body's id.
     fn on_kill(&mut self, id: u64) {
-        // A kill is damage dealt (Megan's combat window).
-        self.last_combat_t = self.stage_t;
         // The boss walks its own door: score by its table, the tier
         // gate it guards, and drops that land on a timer — never the
         // crowd path (its id would index a crowd slot that is not it).
@@ -8981,6 +9517,25 @@ impl CityAction {
         } else {
             return;
         };
+        // The arena's own schedule (arena round): the same three
+        // bosses in the same order, entering at the spec's kill /
+        // time milestones — no breathing interval, the milestones
+        // are the pacing.
+        if self.arena {
+            let pos = if !self.boss_down[0] {
+                0
+            } else if !self.boss_down[1] {
+                1
+            } else {
+                2
+            };
+            if self.kills >= self.spec.arena.boss_kills[pos]
+                || self.stage_t >= self.spec.arena.boss_secs[pos]
+            {
+                self.spawn_boss(next);
+            }
+            return;
+        }
         // The breathing interval (device-feedback round): bosses 2
         // and 3 wait out the rest of the road after the previous
         // kill, however early their own trigger is met. Boss 1 is
@@ -9011,11 +9566,29 @@ impl CityAction {
         };
         self.boss_anim = Animator::new(boss_moves(which));
         self.boss_anim.act("spawn");
+        // Where the boss enters: its authored spawn point in the
+        // campaign; in the arena, the far corner inside the fence
+        // (the authored points stand outside the tightened
+        // bounds). The anchor follows the entry — the leash and
+        // the walk-home hold around where it actually stands.
+        let (sx, sz) = if self.arena {
+            let lim = self.play_half() - 3.0;
+            (
+                if self.hero.0 >= 0.0 { -lim } else { lim },
+                if self.hero.1 >= 0.0 { -lim } else { lim },
+            )
+        } else {
+            def.spawn_at
+        };
+        self.boss_anchor = (sx, sz);
         {
-            let boss_hp = self.stage_def().boss_hp * self.loop_factors().boss_hp;
+            let boss_hp =
+                self.stage_def().boss_hp * self.loop_factors().boss_hp * self.arena_boss_hp_mult();
             let bb = &mut self.bodies[BOSS_INDEX];
             // The stage's boss HP multiplier (1.0 on stage 1), with
-            // the run's loop multiplier on the same channel (M3).
+            // the run's loop multiplier on the same channel (M3)
+            // and the arena difficulty's factor beside it (1.0
+            // outside the arena).
             bb.max_hp = def.hp * boss_hp;
             bb.hurt_radius = def.hurt_radius;
             bb.hurt_height = def.hurt_height;
@@ -9024,7 +9597,7 @@ impl CityAction {
             bb.status_resist = def.status_resist;
             bb.affinity = def.affinity;
             bb.down_secs = def.down_secs;
-            bb.revive(def.spawn_at.0, def.spawn_at.1);
+            bb.revive(sx, sz);
             bb.facing = (self.hero.0 - bb.x).atan2(self.hero.1 - bb.z);
             bb.invuln_until = self.t + BOSS_SPAWN_SECS;
         }
@@ -9108,7 +9681,14 @@ impl CityAction {
                 self.stage_clear = true;
                 let last = self.stage + 1 >= STAGES.len();
                 self.toast = Some(Toast {
-                    text: if last { "ALL CLEAR" } else { "STAGE CLEAR" }.into(),
+                    text: if self.arena {
+                        "ARENA CLEAR"
+                    } else if last {
+                        "ALL CLEAR"
+                    } else {
+                        "STAGE CLEAR"
+                    }
+                    .into(),
                     left: 3.0,
                 });
                 // Unlock + best land now, not at the result screen:
@@ -9142,7 +9722,7 @@ impl CityAction {
             let (dx, dz) = (bx + ang.cos() * dist, bz + ang.sin() * dist);
             let (mut dx, mut dz) = (dx, dz);
             push_out_of_blocks(&mut dx, &mut dz, item_radius(kind));
-            let lim = self.spec.half - 1.0;
+            let lim = self.play_half() - 1.0;
             let magnet = self.magnet_radius();
             self.pickups.spawn(
                 kind,
@@ -9207,7 +9787,7 @@ impl CityAction {
             let (mut x, mut z) = (bx + ang.cos() * dist, bz + ang.sin() * dist);
             let r = self.spec.zombie_radius;
             push_out_of_blocks(&mut x, &mut z, r);
-            let lim = self.spec.half - 1.0;
+            let lim = self.play_half() - 1.0;
             self.write_kind(i, kind);
             self.bodies[bi].revive(x.clamp(-lim, lim), z.clamp(-lim, lim));
             self.crowd[i].parked = false;
@@ -9292,6 +9872,16 @@ impl CityAction {
             }
             (w, atk.active, r, d, atk.clip)
         };
+        // The arena difficulty scales the blow itself (1.0
+        // outside the arena): the telegraph carries this def to
+        // every strike the attack makes.
+        let strike_def = if self.arena {
+            let mut d = strike_def;
+            d.damage *= self.arena_diff().dmg_mult;
+            d
+        } else {
+            strike_def
+        };
         self.boss.telegraph = Some(Telegraph::new(
             BOSS_BODY_ID,
             TelegraphDef {
@@ -9353,7 +9943,7 @@ impl CityAction {
                         dz: yaw.cos(),
                         speed: atk.pace,
                         radius: atk.def.radius,
-                        damage: atk.def.damage,
+                        damage: atk.def.damage * self.arena_dmg_mult(),
                         knockback: atk.def.knockback,
                         blast: 1.8,
                         effect: atk.def.effect,
@@ -9560,7 +10150,12 @@ impl CityAction {
                             let (tx, tz) = self.boss.target;
                             let bf = self.bodies[BOSS_INDEX].facing;
                             self.boss.air_y = 0.0;
-                            let mut sw = Swing::new(BOSS_BODY_ID, atk.def);
+                            // The leap strikes outside the telegraph's
+                            // own def: the arena difficulty's factor
+                            // rides here too (1.0 outside the arena).
+                            let mut leap_def = atk.def;
+                            leap_def.damage *= self.arena_dmg_mult();
+                            let mut sw = Swing::new(BOSS_BODY_ID, leap_def);
                             let evs =
                                 sw.strike(tx, tz, bf, Faction::Enemy, &mut self.bodies[0..1], now);
                             for ev in evs {
@@ -9593,12 +10188,12 @@ impl CityAction {
                 match atk.kind {
                     BossTelegraph::Charge => {
                         let (dx, dz) = self.boss.dir;
+                        let lim = self.play_half() - 1.0;
                         let b = &mut self.bodies[BOSS_INDEX];
                         b.x += dx * atk.pace * dt;
                         b.z += dz * atk.pace * dt;
                         let (mut cx, mut cz) = (b.x, b.z);
                         push_out_of_blocks(&mut cx, &mut cz, b.hurt_radius);
-                        let lim = self.spec.half - 1.0;
                         cx = cx.clamp(-lim, lim);
                         cz = cz.clamp(-lim, lim);
                         if cx != b.x || cz != b.z {
@@ -9727,12 +10322,12 @@ impl CityAction {
                     // The leash: the step's end is pulled back onto
                     // the anchor's circle, so the stalk slides
                     // along the boundary instead of leaving it.
-                    let (ox, oz) = (nx - def.spawn_at.0, nz - def.spawn_at.1);
+                    let (ox, oz) = (nx - self.boss_anchor.0, nz - self.boss_anchor.1);
                     let od = ox.hypot(oz);
                     if od > BOSS_LEASH_R {
                         let k = BOSS_LEASH_R / od;
-                        nx = def.spawn_at.0 + ox * k;
-                        nz = def.spawn_at.1 + oz * k;
+                        nx = self.boss_anchor.0 + ox * k;
+                        nz = self.boss_anchor.1 + oz * k;
                     }
                     let b = &mut self.bodies[BOSS_INDEX];
                     b.x = nx;
@@ -9747,7 +10342,7 @@ impl CityAction {
                     }
                 }
             } else {
-                let (dx, dz) = (def.spawn_at.0 - bx, def.spawn_at.1 - bz);
+                let (dx, dz) = (self.boss_anchor.0 - bx, self.boss_anchor.1 - bz);
                 let d = dx.hypot(dz);
                 if d > 0.6 {
                     // Walk home at the plain walk speed, turning
@@ -9777,10 +10372,10 @@ impl CityAction {
     /// and the animator's tick.
     fn finish_boss_step(&mut self, dt: f32, prev: (f32, f32)) {
         {
+            let lim = self.play_half() - 1.0;
             let b = &mut self.bodies[BOSS_INDEX];
             let r = b.hurt_radius;
             push_out_of_blocks(&mut b.x, &mut b.z, r);
-            let lim = self.spec.half - 1.0;
             b.x = b.x.clamp(-lim, lim);
             b.z = b.z.clamp(-lim, lim);
         }
@@ -9835,7 +10430,7 @@ impl CityAction {
     fn spawn_drop(&mut self, kind: ItemKind, x: f32, z: f32) {
         let (mut dx, mut dz) = (x, z);
         push_out_of_blocks(&mut dx, &mut dz, item_radius(kind));
-        let lim = self.spec.half - 1.0;
+        let lim = self.play_half() - 1.0;
         let magnet = self.magnet_radius();
         self.pickups.spawn(
             kind,
@@ -9949,45 +10544,17 @@ impl CityAction {
     }
 
     /// Move-speed multiplier from SPEED, with the permanent SPD
-    /// bonus composed on top the same way. Leonard's aura composes
-    /// after both (meta round M2, META-DESIGN §2.3): its own
-    /// channel, multiplying — never replacing — the passive and
-    /// the upgrade.
+    /// bonus composed on top the same way.
     fn speed_mult(&self) -> f32 {
         (1.0 + SPEED_PER_LV * self.passive_lv(Passive::Speed) as f32)
             * (1.0 + self.upgrade_bonus("speed"))
-            * self.aura_speed_mult()
     }
 
     /// Ult-gauge gain multiplier from the permanent GAUGE bonus
     /// (level-up's refill to MAX is untouched — the exhilaration
-    /// rule outranks the table). Leonard's aura composes on the
-    /// same gains (hit/kill only, like the upgrade: the gauge orb
-    /// and the level refill are not gains).
+    /// rule outranks the table).
     fn gauge_mult(&self) -> f32 {
-        (1.0 + self.upgrade_bonus("gauge")) * self.aura_gauge_mult()
-    }
-
-    /// The aura's speed channel: +8% while Leonard walks this run
-    /// and the hero stands inside his ring (the `aura_on` read of
-    /// the last companion step). In a showcase Leonard walks as a
-    /// mate, not the primary slot, so the read holds there too —
-    /// `aura_on` itself is refreshed by his mate step.
-    fn aura_speed_mult(&self) -> f32 {
-        if self.aura_on && (self.companion_idx == Some(COMP_LEONARD) || self.showcase) {
-            1.0 + AURA_SPEED_BONUS
-        } else {
-            1.0
-        }
-    }
-
-    /// The aura's gauge channel: +15% on the same conditions.
-    fn aura_gauge_mult(&self) -> f32 {
-        if self.aura_on && (self.companion_idx == Some(COMP_LEONARD) || self.showcase) {
-            1.0 + AURA_GAUGE_BONUS
-        } else {
-            1.0
-        }
+        1.0 + self.upgrade_bonus("gauge")
     }
 
     /// Ult-damage multiplier from ULT POWER: the spins' own
@@ -10031,7 +10598,7 @@ impl CityAction {
         let (mut dx, mut dz) = (x, z);
         let kind = ItemKind::Gem(value);
         push_out_of_blocks(&mut dx, &mut dz, item_radius(kind));
-        let lim = self.spec.half - 1.0;
+        let lim = self.play_half() - 1.0;
         let magnet = self.magnet_radius();
         self.gems.spawn(
             kind,
@@ -10441,6 +11008,85 @@ impl CityAction {
         }
     }
 
+    /// The arena's auto-melee target: the nearest living enemy —
+    /// crowd body or boss — inside the spec's melee range (its
+    /// hurt radius rides on top, like the aim assist's reach), as
+    /// (dx, dz, distance) from the hero. None when the arena
+    /// around the hero stands empty.
+    fn arena_target(&self) -> Option<(f32, f32, f32)> {
+        let range = self.spec.arena.melee_range;
+        let mut best: Option<(f32, f32, f32)> = None;
+        for i in 0..MAX_CROWD {
+            if self.crowd[i].parked {
+                continue;
+            }
+            let b = &self.bodies[Self::body_idx(i)];
+            if !b.alive() {
+                continue;
+            }
+            let (dx, dz) = (b.x - self.hero.0, b.z - self.hero.1);
+            let d = dx.hypot(dz);
+            if d <= range + b.hurt_radius && best.map(|(_, _, bd)| d < bd).unwrap_or(true) {
+                best = Some((dx, dz, d));
+            }
+        }
+        if self.boss_up() {
+            let b = &self.bodies[BOSS_INDEX];
+            if b.alive() {
+                let (dx, dz) = (b.x - self.hero.0, b.z - self.hero.1);
+                let d = dx.hypot(dz);
+                if d <= range + b.hurt_radius && best.map(|(_, _, bd)| d < bd).unwrap_or(true) {
+                    best = Some((dx, dz, d));
+                }
+            }
+        }
+        best
+    }
+
+    /// The arena's auto-melee (arena round, Saka's fixed spec):
+    /// movement stays the player's (the puni-con never roots in
+    /// this mode — see step 3), but the sword is the kit's. While
+    /// a target stands in range the hero faces it and the shipped
+    /// chain runs at the spec's cadence: cuts queue into cuts,
+    /// into the spin, into the mash finale, all through the one
+    /// reservation the chain machine already owns. When no target
+    /// stands in range nothing queues, so the chain ends at its
+    /// stage's end like a combo the player stopped feeding. This
+    /// runs after the action dispatch (see `step_sim`): the
+    /// player's own presses — a charge gathering, a dodge, an
+    /// ult — always outrank the automatic sword, and a charge in
+    /// the hands is never interrupted by it.
+    fn step_arena_auto_melee(&mut self) {
+        if !self.core.stats.alive {
+            return;
+        }
+        let target = self.arena_target();
+        match self.action {
+            HeroAction::None => {
+                if let Some((dx, dz, _)) = target {
+                    if self.arena_rest_t <= 0.0 && !self.charging {
+                        self.face = dx.atan2(dz);
+                        self.start_cut(0);
+                    }
+                }
+            }
+            HeroAction::Swing => {
+                if let Some((dx, dz, _)) = target {
+                    // Hold the blade on the nearest foe: face it
+                    // (the strike below reads this facing), and
+                    // reserve the next stage whenever the window
+                    // stands open.
+                    self.face = dx.atan2(dz);
+                    self.bodies[0].facing = self.face;
+                    if self.combo.window_open() {
+                        self.combo.queue_next();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Start the chain cut at `depth` (0-based, 0..CHAIN_CUTS) in
     /// the depth's own family ([`chain_family`]): aim assist
     /// first, then the clip. Depths 3 and 6 (the cap cuts) wear
@@ -10786,8 +11432,6 @@ impl CityAction {
         self.fx_blast_at(hx, hz, blast_r, self.burst_spell);
         crate::mixer::cue_sfx(cast_cue(self.burst_tier));
         if !evs.is_empty() {
-            // A burst that lands is damage dealt (Megan's window).
-            self.last_combat_t = self.stage_t;
             self.core.juice.hitstop = self.core.juice.hitstop.max(0.045);
             self.shake = self.shake.max(0.12);
             if let Some(name) = blast_cue(blast_r) {
@@ -10800,283 +11444,6 @@ impl CityAction {
             }
             self.gain_hits(evs.len());
         }
-    }
-
-    // ---- the companion (meta round M2, META-DESIGN §2) ----
-
-    /// Is the hero inside Megan's combat window — he dealt or took
-    /// damage within the last [`COMBAT_WINDOW_SECS`] of the run
-    /// clock? The stamps land in `on_kill`, `on_enemy_hit`, the
-    /// swing resolution, the bolt step and the branch bursts.
-    fn in_combat_window(&self) -> bool {
-        self.stage_t - self.last_combat_t <= COMBAT_WINDOW_SECS
-    }
-
-    /// Nightshade's target: the engaged boss while it is in her
-    /// range (she shoots the fight the hero joined), else the
-    /// nearest living crowd foe in range — measured from HER, she
-    /// casts at what she can reach. A body index into `bodies`.
-    fn companion_target(&self) -> Option<usize> {
-        let (cx, cz) = (self.companion.x, self.companion.z);
-        if self.boss_engaged() {
-            let b = &self.bodies[BOSS_INDEX];
-            if b.alive() && (b.x - cx).hypot(b.z - cz) <= CASTER_TARGET_RANGE {
-                return Some(BOSS_INDEX);
-            }
-        }
-        let mut best: Option<(usize, f32)> = None;
-        for i in 0..self.active() {
-            let bi = Self::body_idx(i);
-            let b = &self.bodies[bi];
-            if !b.alive() {
-                continue;
-            }
-            let d = (b.x - cx).hypot(b.z - cz);
-            if d <= CASTER_TARGET_RANGE && best.is_none_or(|(_, bd)| d < bd) {
-                best = Some((bi, d));
-            }
-        }
-        best.map(|(bi, _)| bi)
-    }
-
-    /// Nightshade's bolt leaves her hand: a hero projectile in the
-    /// hero's selected element at tier 0, damage flat from her
-    /// table — no POWER, no ★, no gauge pay (its id is registered
-    /// so the bolt step can tell hers from the hero's). Her cycle
-    /// (2.6 s) outlasts any flight (16 m at 18 m/s), so at most one
-    /// of her bolts is ever in the air.
-    fn fire_companion_bolt(&mut self) {
-        let Some(ti) = self.companion_target() else {
-            return;
-        };
-        let (tx, tz) = {
-            let t = &self.bodies[ti];
-            (t.x, t.z)
-        };
-        let (cx, cz) = (self.companion.x, self.companion.z);
-        let (dx, dz) = (tx - cx, tz - cz);
-        let d = dx.hypot(dz).max(1e-4);
-        let (dx, dz) = (dx / d, dz / d);
-        let spec = SPELLS[self.spell.index()].get(0);
-        self.next_fx_id += 1;
-        let id = self.next_fx_id;
-        self.projectiles.push(Projectile {
-            id,
-            faction: Faction::Hero,
-            x: cx + dx * 0.5,
-            z: cz + dz * 0.5,
-            y: 1.1,
-            dx,
-            dz,
-            speed: BOLT_SPEED,
-            radius: spec.radius,
-            damage: CASTER_DAMAGE,
-            knockback: spec.knockback,
-            blast: spec.blast,
-            effect: self.scaled_effect(spec.effect),
-            range_left: BOLT_RANGE,
-            alive: true,
-        });
-        self.companion_bolt_ids.insert(id);
-        self.companion_bolts += 1;
-        crate::mixer::cue_sfx(cast_cue(0));
-    }
-
-    /// The companion's step (meta round M2): the follower core
-    /// walks her to the hero's shoulder, Leonard's aura read
-    /// refreshes for the next step's channels, and the equipped
-    /// role acts on its clock — a cast's effect lands on the step
-    /// its clip ends. Called after the hero has moved; her bolt
-    /// joins this same frame's projectile step. She has no body:
-    /// nothing here can hurt her, and she blocks nothing.
-    fn step_companion(&mut self, dt: f32) {
-        let Some(idx) = self.companion_idx else {
-            return;
-        };
-        if !self.bodies[0].alive() {
-            // The run is ending; she stands with him.
-            self.companion.speed = 0.0;
-            return;
-        }
-        let hero_speed = self.spec.speed * self.speed_mult();
-        let cast_done = self.companion.step(dt, self.hero, self.face, hero_speed);
-        self.aura_on = idx == COMP_LEONARD && self.companion.hero_in_aura(self.hero, AURA_RADIUS);
-        if cast_done {
-            self.companion_casts += 1;
-            match idx {
-                COMP_MEGAN if self.companion_heal_pending => {
-                    self.companion_heal_pending = false;
-                    let hero = &mut self.bodies[0];
-                    hero.hp = (hero.hp + HEAL_AMOUNT).min(hero.max_hp);
-                    self.companion_heals += 1;
-                    // The heal lands VISIBLY (companion-fix round,
-                    // 2026-11-19 — at 8 faint sparkles Saka could
-                    // not tell she did anything): a fat column of
-                    // green motes rising off the hero, and the
-                    // number itself floating over him in heal
-                    // green. Both ride boot-declared parts (the
-                    // pool kind, the floats part) — nothing new
-                    // ships or loads.
-                    self.fx.burst(
-                        FX_HEAL_SPARKLE,
-                        18,
-                        [self.hero.0, 0.9, self.hero.1],
-                        [0.0, 0.0],
-                        0.8,
-                        1.0,
-                        2.0,
-                        1.15,
-                    );
-                    self.floats.push(
-                        [self.hero.0, 2.05, self.hero.1],
-                        format!("+{}", HEAL_AMOUNT as i32),
-                        [110, 255, 170, 255],
-                        0.0,
-                    );
-                    crate::mixer::cue_sfx("pickup_heal");
-                }
-                COMP_NIGHTSHADE => self.fire_companion_bolt(),
-                _ => {}
-            }
-        }
-        if self.companion.ready() {
-            let def = &COMPANION_DEFS[idx];
-            match idx {
-                COMP_MEGAN => {
-                    let frac = self.bodies[0].hp / self.bodies[0].max_hp.max(1.0);
-                    if frac < HEAL_TRIGGER_FRAC && self.in_combat_window() {
-                        let cd = if frac < HEAL_HURT_FRAC {
-                            HEAL_COOLDOWN_HURT
-                        } else {
-                            HEAL_COOLDOWN
-                        };
-                        self.companion.start_cast(COMPANION_CAST_SECS, cd);
-                        self.companion_heal_pending = true;
-                        self.companion_anim.act(def.cast_clip);
-                        // The cast reads at HER hands the moment it
-                        // starts — the cause, 0.9 s before the
-                        // effect lands on the hero (companion-fix
-                        // round, 2026-11-19).
-                        self.fx.burst(
-                            FX_HEAL_SPARKLE,
-                            10,
-                            [self.companion.x, 1.25, self.companion.z],
-                            [0.0, 0.0],
-                            0.5,
-                            1.0,
-                            1.1,
-                            0.6,
-                        );
-                    }
-                }
-                COMP_NIGHTSHADE => {
-                    if self.companion_target().is_some() {
-                        self.companion
-                            .start_cast(COMPANION_CAST_SECS, CASTER_COOLDOWN);
-                        self.companion_anim.act(def.cast_clip);
-                    }
-                }
-                COMP_LEONARD => {
-                    // The cheer: flavour only — the aura never
-                    // blinks, cast or no cast.
-                    self.companion
-                        .start_cast(COMPANION_CAST_SECS, CHEER_COOLDOWN);
-                    self.companion_anim.act(def.cast_clip);
-                }
-                _ => {}
-            }
-        }
-        self.companion_anim
-            .locomote(self.companion.speed, true, 0.0);
-        self.companion_anim.tick(dt);
-    }
-
-    /// The showcase mates' step (2026-11-21): Nightshade and
-    /// Leonard follow on their own stations and play their roles
-    /// on the same clocks the primary slot uses — her bolt rides
-    /// the shipped fire path (position swapped in, below), his
-    /// aura refreshes the same `aura_on` read and his cheer cast
-    /// is flavour, exactly as in their own runs. Called on the
-    /// primary companion's beat; a no-op outside a showcase
-    /// session, so the shipped game never steps them.
-    fn step_showcase_mates(&mut self, dt: f32) {
-        if !self.showcase {
-            return;
-        }
-        if !self.bodies[0].alive() {
-            // The run is ending; they stand with him (the primary
-            // slot's own rule).
-            for m in self.showcase_mates.iter_mut() {
-                m.core.speed = 0.0;
-            }
-            return;
-        }
-        let hero_speed = self.spec.speed * self.speed_mult();
-        for i in 0..self.showcase_mates.len() {
-            let idx = self.showcase_mates[i].idx;
-            let cast_done = self.showcase_mates[i]
-                .core
-                .step(dt, self.hero, self.face, hero_speed);
-            if idx == COMP_LEONARD {
-                self.aura_on = self.aura_on
-                    || self.showcase_mates[i]
-                        .core
-                        .hero_in_aura(self.hero, AURA_RADIUS);
-            }
-            if cast_done {
-                self.companion_casts += 1;
-                if idx == COMP_NIGHTSHADE {
-                    self.fire_mate_bolt(i);
-                }
-            }
-            if self.showcase_mates[i].core.ready() {
-                let def = &COMPANION_DEFS[idx];
-                match idx {
-                    COMP_NIGHTSHADE => {
-                        if self.mate_target(i).is_some() {
-                            let m = &mut self.showcase_mates[i];
-                            m.core.start_cast(COMPANION_CAST_SECS, CASTER_COOLDOWN);
-                            m.anim.act(def.cast_clip);
-                        }
-                    }
-                    COMP_LEONARD => {
-                        // The cheer: flavour only — the aura never
-                        // blinks, cast or no cast (his own rule).
-                        let m = &mut self.showcase_mates[i];
-                        m.core.start_cast(COMPANION_CAST_SECS, CHEER_COOLDOWN);
-                        m.anim.act(def.cast_clip);
-                    }
-                    _ => {}
-                }
-            }
-            let speed = self.showcase_mates[i].core.speed;
-            let m = &mut self.showcase_mates[i];
-            m.anim.locomote(speed, true, 0.0);
-            m.anim.tick(dt);
-        }
-    }
-
-    /// A mate's target, measured from HER place: the shipped
-    /// `companion_target` reads the primary follower's position,
-    /// so the mate's core is swapped into that slot for the call
-    /// and swapped straight back — the targeting she gets is the
-    /// shipped targeting, from where she actually stands.
-    fn mate_target(&mut self, i: usize) -> Option<usize> {
-        std::mem::swap(&mut self.companion, &mut self.showcase_mates[i].core);
-        let target = self.companion_target();
-        std::mem::swap(&mut self.companion, &mut self.showcase_mates[i].core);
-        target
-    }
-
-    /// A mate's bolt leaves her hand: the shipped
-    /// `fire_companion_bolt` under the same position swap, so her
-    /// bolt is a companion bolt in every way — her flat damage,
-    /// her id in the bolt set (her purple floaters ride it), her
-    /// count on the run's readout.
-    fn fire_mate_bolt(&mut self, i: usize) {
-        std::mem::swap(&mut self.companion, &mut self.showcase_mates[i].core);
-        self.fire_companion_bolt();
-        std::mem::swap(&mut self.companion, &mut self.showcase_mates[i].core);
     }
 
     // ---- the ultimate (design §3.5) ----
@@ -11291,12 +11658,20 @@ impl CityAction {
     }
 
     fn step_sim(&mut self, mut dt: f32) {
+        // The FPS spike steps its own stripped session (fps
+        // round): the campaign's tiers, bosses, missions and cards
+        // never run here.
+        if self.fps {
+            self.step_fps(dt);
+            return;
+        }
         // The stage-select beat (v5) freezes the run the same way:
         // the field idles behind the cards until one is tapped and
         // `pick_stage` lets the run begin. The catalog's denied-tap
         // notice counts down on this beat's clock, and the beat
         // frame counter (the duplicate-tap window's clock) ticks.
-        if self.selecting {
+        // The arena's difficulty beat freezes on the same clock.
+        if self.selecting || self.arena_picking {
             self.catalog_notice = (self.catalog_notice - dt).max(0.0);
             self.beat_frame += 1;
             self.idle_sway(dt);
@@ -11389,7 +11764,9 @@ impl CityAction {
             if self.clear_beat <= 0.0 && self.core.stats.alive {
                 // The filed score (M3): at loop 1 the raw tally.
                 let score = self.run_score();
-                let subtitle = if self.stage + 1 >= STAGES.len() {
+                let subtitle = if self.arena {
+                    "ARENA CLEAR"
+                } else if self.stage + 1 >= STAGES.len() {
                     "ALL CLEAR"
                 } else {
                     "STAGE CLEAR"
@@ -11419,10 +11796,6 @@ impl CityAction {
         // The sprite pool rides the sim clock (slow-mo included), so a
         // burst hangs in the air with the world during the ult's beat.
         self.fx.step(dt);
-        // Popups ride the same clock (a heal's "+9" hangs with the
-        // world too).
-        self.floats.tick(dt);
-        self.companion_floats.tick(dt);
         // The atmosphere clock runs on real time beside it (flicker
         // and the ambience schedule are light behaviour, not sim),
         // while the mist itself steps with the world.
@@ -11449,10 +11822,11 @@ impl CityAction {
             self.tier = nt;
         }
         // The mission clock rides the same stage clock: it starts,
-        // counts and expires here, before anything moves. A
-        // showcase session never runs it — the diorama has no
-        // missions to offer.
-        if !self.showcase {
+        // counts and expires here, before anything moves. An arena
+        // run never runs it (arena round): no timed missions, so
+        // no weapon cards — the run's growth is the level-up stat
+        // passives only.
+        if !self.arena {
             self.step_mission(dt);
         }
         self.sync_crowd_count();
@@ -11520,6 +11894,21 @@ impl CityAction {
                     0.5,
                 );
             }
+        }
+
+        // The arena's auto-melee (arena round) wraps the action
+        // dispatch in two halves. Before it: the mode's hygiene —
+        // the MELEE button is gone, so its presses are dropped
+        // before any arm below can read one (no manual chain, no
+        // cast cancel), and the cadence clock ticks. The dispatch
+        // itself is the shipped one, untouched: a MAGIC press at
+        // rest still starts its charge, a DODGE still rolls, the
+        // ULT still fires — the player's explicit presses outrank
+        // the automatic sword. After it (below), the driver starts
+        // or feeds a chain with whatever the dispatch left free.
+        if self.arena {
+            self.buttons.drop_press(ActionId::Melee);
+            self.arena_rest_t = (self.arena_rest_t - dt).max(0.0);
         }
 
         // 1) Start or queue actions from the buffered presses.
@@ -11590,7 +11979,10 @@ impl CityAction {
                 // the last stage it fires in the next slot (the
                 // stage-end decision below); in the last stage it
                 // converts the finisher's recovery on the spot.
-                if self.combo.active() && self.combo.window_open() {
+                // The arena never branches (arena round): its MAGIC
+                // is the charge ladder only, so the press keeps its
+                // shipped meaning everywhere but here.
+                if !self.arena && self.combo.active() && self.combo.window_open() {
                     let stage = self.combo.stage();
                     if COMBO_TREE.has_branch(stage) && self.buttons.take_press(ActionId::Ranged) {
                         let last = CHAIN_LEN - 1;
@@ -11649,6 +12041,15 @@ impl CityAction {
             }
         }
 
+        // The arena's auto-melee, second half (arena round): the
+        // dispatch above had first claim on the hero's hands, so a
+        // chain started here never talks over a press — and one
+        // already running is fed and faced here, before the
+        // advance below strikes with this facing.
+        if self.arena {
+            self.step_arena_auto_melee();
+        }
+
         // 2) Advance the current action.
         match self.action {
             HeroAction::Swing => {
@@ -11676,9 +12077,6 @@ impl CityAction {
                     );
                     self.swing = Some(swing);
                     if !evs.is_empty() {
-                        // A landed cut is damage dealt (Megan's
-                        // combat window).
-                        self.last_combat_t = self.stage_t;
                         let hs = evs.iter().map(|e| e.hitstop).fold(0.0f32, f32::max);
                         self.core.juice.hitstop = self.core.juice.hitstop.max(hs);
                         self.shake = self.shake.max(0.1 + 0.08 * evs.len() as f32);
@@ -11785,6 +12183,13 @@ impl CityAction {
                                 } else {
                                     self.action = HeroAction::None;
                                     self.swing = None;
+                                    // The arena's cadence: the
+                                    // next auto chain waits out the
+                                    // spec's rest (the finale's own
+                                    // end sets it in the BigShot arm).
+                                    if self.arena {
+                                        self.arena_rest_t = self.spec.arena.melee_rest;
+                                    }
                                 }
                             }
                         }
@@ -11826,6 +12231,11 @@ impl CityAction {
                 }
                 if self.action_t >= BIGSHOT_TOTAL {
                     self.action = HeroAction::None;
+                    // The arena's cadence after the mash finale
+                    // (the chain's own end — see the Swing arm).
+                    if self.arena {
+                        self.arena_rest_t = self.spec.arena.melee_rest;
+                    }
                 }
             }
             HeroAction::Dodge => {
@@ -11871,24 +12281,31 @@ impl CityAction {
         // 3) Move the hero (a swing owns the feet; a cast does not).
         // While a reaction lasts, input cannot move him (memo §3.1):
         // even a small hit stops his feet — but not his hands.
+        // The arena is the one exception (arena round): the sword
+        // is automatic there, so the feet stay the player's through
+        // the chain — kiting while the blade works is the mode's
+        // whole movement game. While an arena swing lasts, the
+        // facing stays on the target (the driver owns it), not on
+        // the stick.
         let hero_reacting = matches!(
             self.bodies[0].state,
             BodyState::Hitstun | BodyState::Launched
         );
         let dir = self.input_dir();
         self.moving = dir.0.hypot(dir.1) > 0.05;
-        if self.action != HeroAction::Swing
+        let arena_swing_feet = self.arena && self.action == HeroAction::Swing;
+        if (self.action != HeroAction::Swing || arena_swing_feet)
             && self.action != HeroAction::Dodge
             && self.action != HeroAction::Ult
             && !hero_reacting
         {
-            if self.moving {
+            if self.moving && !arena_swing_feet {
                 self.face = dir.0.atan2(dir.1);
             }
             self.hero.0 += dir.0 * self.spec.speed * self.speed_mult() * dt;
             self.hero.1 += dir.1 * self.spec.speed * self.speed_mult() * dt;
         }
-        let lim = self.spec.half - self.spec.radius;
+        let lim = self.play_half() - self.spec.radius;
         self.hero.0 = self.hero.0.clamp(-lim, lim);
         self.hero.1 = self.hero.1.clamp(-lim, lim);
         push_out_of_blocks(&mut self.hero.0, &mut self.hero.1, self.spec.radius);
@@ -11902,14 +12319,6 @@ impl CityAction {
         self.hero_anim
             .locomote(if dt > 0.0 { disp / dt } else { 0.0 }, true, 0.0);
         self.hero_anim.tick(dt);
-
-        // 3.5) The companion (meta round M2): she follows the hero
-        // he just moved, and her bolt — if her cast ends this step —
-        // joins the projectile step below.
-        self.step_companion(dt);
-        // The showcase's two extra followers step on the same beat,
-        // right behind the primary's (a no-op in the shipped game).
-        self.step_showcase_mates(dt);
 
         // 4) The crowd: knockback and timers first, then the hunt —
         // and now the hunt bites back: a body in grab range winds up
@@ -12037,9 +12446,15 @@ impl CityAction {
                     // multiplier composed on the same channel (M3) —
                     // the mill and the chase below both read this.
                     // The loop's grab damage rides along now, before
-                    // the body borrow below.
+                    // the body borrow below. The arena difficulty's
+                    // speed factor composes on the same channel
+                    // (1.0 outside the arena).
                     let loop_factors = self.loop_factors();
-                    let speed_mult = self.stage_def().speed_mult * loop_factors.speed;
+                    let speed_mult =
+                        self.stage_def().speed_mult * loop_factors.speed * self.arena_speed_mult();
+                    // Read before the body borrow below: the grab
+                    // it scales is built while the body is held.
+                    let arena_dmg = self.arena_dmg_mult();
                     let b = &mut self.bodies[bi];
                     let (dx, dz) = (self.hero.0 - b.x, self.hero.1 - b.z);
                     let d = dx.hypot(dz);
@@ -12061,8 +12476,11 @@ impl CityAction {
                         b.facing = dx.atan2(dz);
                         // The run's loop adds its flat chip damage
                         // to the grab (M3; +0 at loop 1, so the
-                        // shipped kind table lands untouched).
+                        // shipped kind table lands untouched). The
+                        // arena difficulty scales the grab itself
+                        // (x1.0 outside the arena), under the chip.
                         let mut grab_def = kind.grab_def;
+                        grab_def.damage *= arena_dmg;
                         grab_def.damage += loop_factors.dmg_add;
                         self.crowd[i].tele = Some(Telegraph::new(
                             b.id,
@@ -12130,10 +12548,10 @@ impl CityAction {
                     }
                 }
             }
+            let lim = self.play_half() - 1.0;
             let b = &mut self.bodies[bi];
             let r = b.hurt_radius;
             push_out_of_blocks(&mut b.x, &mut b.z, r);
-            let lim = self.spec.half - 1.0;
             b.x = b.x.clamp(-lim, lim);
             b.z = b.z.clamp(-lim, lim);
         }
@@ -12182,17 +12600,13 @@ impl CityAction {
 
         // 4.5) The boss (design §2): scheduled, fought and buried
         // here, after the crowd has moved and parted — and before the
-        // bolts fly, so a tossed pumpkin travels this same step. A
-        // showcase session never runs it: no boss is ever scheduled
-        // in the diorama, so there is nothing to step.
-        if !self.showcase {
-            self.step_boss(dt);
-        }
+        // bolts fly, so a tossed pumpkin travels this same step.
+        self.step_boss(dt);
 
         // 5) Bolts fly: walls first, then the first body touched. A charged
         // bolt bursts where it lands (body or wall), covering its blast
         // radius; a tap bolt (blast 0) only ever touches the one body.
-        let half = self.spec.half;
+        let half = self.play_half();
         let now = self.t;
         let mut hits = 0;
         let mut bursts = 0;
@@ -12219,9 +12633,6 @@ impl CityAction {
             let blast = p.blast;
             let element = p.effect.element();
             let enemy_bolt = p.faction == Faction::Enemy;
-            // Nightshade's bolt flies as a hero bolt in every way
-            // but one: her hits pay no ult gauge (META-DESIGN §2.4).
-            let hers = !enemy_bolt && self.companion_bolt_ids.contains(&p.id);
             let out = if enemy_bolt {
                 p.step(dt, &mut self.bodies[0..1], now, |x, z| {
                     point_in_blocks(x, z, r) || x.abs() > half || z.abs() > half
@@ -12235,32 +12646,10 @@ impl CityAction {
                 hero_hits.extend(out.events.iter().copied());
             } else if !out.events.is_empty() {
                 hits += 1;
-                if !hers {
-                    bolt_hits += out.events.len();
-                    // The hero's own bolt landing is damage dealt
-                    // (Megan's combat window).
-                    self.last_combat_t = self.stage_t;
-                }
+                bolt_hits += out.events.len();
                 for e in &out.events {
                     if e.killed {
                         bolt_kills.push(e.target);
-                    }
-                }
-                if hers {
-                    // Her damage made visible (device-feedback
-                    // round 4, 2026-11-20): a small purple number
-                    // over each body her bolt hurt — the only
-                    // damage floaters in the game, so "she is
-                    // helping" reads at a glance.
-                    for e in &out.events {
-                        if let Some(b) = self.bodies.iter().find(|b| b.id == e.target) {
-                            self.companion_floats.push(
-                                [b.x, 1.9, b.z],
-                                format!("{}", e.damage.round() as i32),
-                                CASTER_FLOAT_COLOR,
-                                0.0,
-                            );
-                        }
                     }
                 }
                 if let Some((ix, iz)) = out.impact {
@@ -12323,9 +12712,6 @@ impl CityAction {
             }
         }
         self.projectiles.retain(|p| p.alive);
-        // Her in-flight ids die with their bolts.
-        self.companion_bolt_ids
-            .retain(|id| self.projectiles.iter().any(|p| p.id == *id));
         for ev in hero_hits {
             self.on_enemy_hit(&ev);
         }
@@ -12435,10 +12821,11 @@ impl CityAction {
         }
         for i in respawned {
             let spot = &ITEM_SPOTS[i];
+            let (sx, sz) = self.item_spot_pos(i);
             self.pickups.spawn(
                 spot.kind,
-                spot.x,
-                spot.z,
+                sx,
+                sz,
                 item_radius(spot.kind),
                 0.0,
                 None,
@@ -12466,23 +12853,19 @@ impl CityAction {
     }
 
     fn stick_rest(&self, w: f32, h: f32) -> (f32, f32) {
-        let r = self.stick_radius(w, h);
-        // The resting anchor's height mirrors the MAGIC button's
-        // centre, read from the one button layout (device-feedback
-        // round, 2026-11-19, Saka's calls both times): the first
-        // perch (86% down) read as "the stick is at the bottom" and
-        // thumbs went hunting for it there; the raise to 0.58·h
-        // overshot — a bit lower is right, at the height of the
-        // button his right thumb already lives on, mirrored to the
-        // left. The stick is floating — a touch anywhere lands the
-        // base under the thumb — so the anchor is only where the
-        // hint waits and where the eye expects the control to live.
-        // (His help line on the title card says exactly this: the
-        // anchor is just his own feel, the key itself follows the
-        // tap.) The landmark reads `btn_layout`, so when a round
-        // moves MAGIC, this moves with it.
-        let (_, ((_, magic_y), _)) = self.btn_layout(w, h);
-        ((r * 1.35).max(w * 0.2), magic_y)
+        // The MOVE slot of the cross-title control layout
+        // (docs/CONTROLS.md): the resting hint waits where every
+        // KAGRA title puts it, so the eye finds the stick in the
+        // same place in every game (Saka's unification order,
+        // 2026-11-27). This supersedes the anchor's earlier
+        // device-tuned perch — a mirror of the MAGIC button's
+        // height (2026-11-19) — which no other title shared. And
+        // since the anchored amendment (Saka, later the same
+        // day: 「土台固定」) this anchor is also the stick's base
+        // for the whole touch: a press may fall anywhere on the
+        // field, but the base it pushes against is pinned here,
+        // exactly where the hint waited.
+        crate::game_core::stick::layout::move_rest(w, h)
     }
 
     /// The drawn action buttons: (melee centre, melee r, ranged
@@ -12554,6 +12937,13 @@ impl CityAction {
         let (w, h) = (w.max(1) as f32, h.max(1) as f32);
         self.size.set((w, h));
         let playing = self.flow.phase == FlowPhase::Play;
+        // The FPS spike routes its own three-pointer scheme (fps
+        // round): the move stick, the look drag and the FIRE disc —
+        // the campaign's buttons and beats never see these touches.
+        if self.fps && playing {
+            self.fps_touch(ev, w, h);
+            return;
+        }
         match ev.phase {
             PointerPhase::Begin if playing => {
                 // One contact, one Begin (see live_pointers): a
@@ -12602,6 +12992,40 @@ impl CityAction {
                     }
                     return;
                 }
+                // The arena's difficulty beat (arena round): the
+                // stage beat's twin — while it waits, a tap means
+                // a difficulty card, the shop's door, or the shop
+                // itself; the run has not begun.
+                if self.arena_picking {
+                    if self.beat_tap_duplicate(ev.x, ev.y) {
+                        return;
+                    }
+                    self.beat_tap_record(ev.x, ev.y);
+                    if self.arena_shop {
+                        self.arena_shop_tap(ev.x, ev.y, w, h);
+                        return;
+                    }
+                    let btn = catalog_button_rect(w, h);
+                    if ev.x >= btn[0]
+                        && ev.x <= btn[0] + btn[2]
+                        && ev.y >= btn[1]
+                        && ev.y <= btn[1] + btn[3]
+                    {
+                        self.arena_shop = true;
+                        return;
+                    }
+                    for (i, r) in stage_card_rects(w, h).iter().enumerate() {
+                        if ev.x >= r[0]
+                            && ev.x <= r[0] + r[2]
+                            && ev.y >= r[1]
+                            && ev.y <= r[1] + r[3]
+                        {
+                            self.pick_difficulty(i);
+                            break;
+                        }
+                    }
+                    return;
+                }
                 // The level-up cards are modal (the survivor rule):
                 // while they are up, a tap means a card or nothing —
                 // never a stick, never a button.
@@ -12634,7 +13058,10 @@ impl CityAction {
                     return;
                 }
                 let ((mc, mr), (rc, rr)) = self.btn_layout(w, h);
-                if (ev.x - mc.0).hypot(ev.y - mc.1) <= mr {
+                // The arena has no MELEE button (arena round): a
+                // touch on its spot falls through to the stick,
+                // like a touch anywhere else on the field.
+                if !self.arena && (ev.x - mc.0).hypot(ev.y - mc.1) <= mr {
                     self.buttons
                         .press_touch(ActionId::Melee, ev.id, COMBO_BUFFER_SECS);
                     return;
@@ -12683,15 +13110,20 @@ impl CityAction {
                     }
                 }
                 if self.finger_id.is_none() {
-                    let r = self.stick_radius(w, h);
                     self.finger_id = Some(ev.id);
                     self.finger = Some((ev.x, ev.y));
-                    self.base = stick::land(ev.x, ev.y, r, 4.0 * hud_scale(w, h), w, h);
+                    // The base is pinned at the MOVE slot for
+                    // the whole touch (the anchored standard,
+                    // 「土台固定」): the press may fall anywhere
+                    // on the field, the stick it pushes against
+                    // is the one waiting at the anchor.
+                    self.base = self.stick_rest(w, h);
                 }
             }
             PointerPhase::Move if self.finger_id == Some(ev.id) => {
                 self.finger = Some((ev.x, ev.y));
-                self.base = stick::follow(self.base, (ev.x, ev.y), self.stick_radius(w, h));
+                // The base does not follow (「土台固定」); only
+                // the knob travels, clamped at the rim.
             }
             // The MAGIC swipe (device-feedback round, Saka's call):
             // a horizontal stroke that starts on the MAGIC button
@@ -12895,6 +13327,23 @@ impl CityAction {
     /// source: `build_doc` draws it, `follow` tests sight lines
     /// against it, spawns keep out of its frame.
     fn cam_view(&self) -> View {
+        // The FPS spike (fps round): the eye sits in the hero's
+        // head and looks where the drag has turned it — the same
+        // look-at the renderer always takes, aimed from inside
+        // the street instead of above it.
+        if self.fps {
+            let eye = self.fps_eye();
+            let dir = fps_look_dir(self.fps_yaw, self.fps_pitch);
+            return View {
+                eye,
+                target: [
+                    eye[0] + dir[0] * 8.0,
+                    eye[1] + dir[1] * 8.0,
+                    eye[2] + dir[2] * 8.0,
+                ],
+                fov: FPS_FOV,
+            };
+        }
         let (w, h) = self.size.get();
         let aspect = (w / h.max(1.0)).max(0.2);
         let fov = (2.0 * ((CITY_CAM_VIEW_W * 0.5) / (CITY_CAM_DIST * aspect)).atan())
@@ -13580,7 +14029,15 @@ impl CityAction {
         // The hero: a skinned walker playing the standard-name clips,
         // wearing the one sword's bake. Falls back to a capsule prop
         // when the model is not mounted.
-        if glb_ready(HERO_GLB) {
+        if self.fps {
+            // The FPS spike (fps round): no hero body in the doc at
+            // all. The renderer's eye-camera rule hides the walker
+            // named as the player, but this kit's hero is a plain
+            // walker — so the honest way to keep him out of his own
+            // frame is to never emit him. The gun prop rides the
+            // eye in his place.
+            self.fps_gun_props(&mut doc);
+        } else if glb_ready(HERO_GLB) {
             let mut w = WorldWalker {
                 id: "walker:hero".into(),
                 name: "hero".into(),
@@ -13611,50 +14068,6 @@ impl CityAction {
             );
             p.yaw = self.face;
             doc.props.push(p);
-        }
-        // The run's companion (meta round M2): a skinned walker at
-        // the hero's shoulder, playing the follower core's state.
-        // Her slots are pinned by `declare_walkers` below whether
-        // she is equipped or not; only the equipped one is
-        // instantiated. No fallback prop: without her model she
-        // simply does not render (the pack guarantees her file).
-        if let Some(idx) = self.companion_idx {
-            let def = &COMPANION_DEFS[idx];
-            if glb_ready(def.glb) {
-                let mut w = WorldWalker {
-                    id: "walker:companion".into(),
-                    name: "companion".into(),
-                    position: [self.companion.x, 0.0, self.companion.z],
-                    yaw: self.companion.facing,
-                    gltf: Some(def.glb.into()),
-                    scale: Some([def.height / def.baked_height; 3]),
-                    ..WorldWalker::default()
-                };
-                self.companion_anim.apply_walker(&mut w);
-                doc.walkers.push(w);
-            }
-        }
-        // The showcase's two extra followers (2026-11-21): the
-        // same walker shape on their own models — all three
-        // companion GLBs are pinned by `declare_walkers` in every
-        // session, so the mates instantiate from resident slots.
-        if self.showcase {
-            for m in self.showcase_mates.iter() {
-                let def = &COMPANION_DEFS[m.idx];
-                if glb_ready(def.glb) {
-                    let mut w = WorldWalker {
-                        id: format!("walker:{}", def.id),
-                        name: def.id.into(),
-                        position: [m.core.x, 0.0, m.core.z],
-                        yaw: m.core.facing,
-                        gltf: Some(def.glb.into()),
-                        scale: Some([def.height / def.baked_height; 3]),
-                        ..WorldWalker::default()
-                    };
-                    m.anim.apply_walker(&mut w);
-                    doc.walkers.push(w);
-                }
-            }
         }
         // The ultimate's giant sword (design §3.5): while the cast
         // turns, a standalone sword prop sweeps around the hero in
@@ -14242,11 +14655,6 @@ impl CityAction {
         }
         models.extend(STAGE_GLBS.iter().map(|g| g.to_string()));
         models.extend(BOSSES.iter().map(|b| b.glb.to_string()));
-        // The companions' models are declared whether or not the
-        // run brings them (meta round M2): the declaration set is a
-        // property of the kit, not of the save, so switching
-        // companions between runs changes nothing the GPU holds.
-        models.extend(COMPANION_DEFS.iter().map(|c| c.glb.to_string()));
         // The arsenal's Synty models ride the same rule (weapons
         // round): all six are declared whichever weapon the run
         // starts with or wins mid-run, so an equip — catalog or
@@ -14260,6 +14668,14 @@ impl CityAction {
                 .filter(|e| e.kind == "weapon")
                 .filter_map(|e| e.model.clone()),
         );
+        // The FPS spike's blaster (fps round): declared from the
+        // session's first frame like everything else that can
+        // appear mid-run (the first-occurrence rule) — an fps
+        // session only, so the shipped game's declared set is
+        // unchanged.
+        if self.fps {
+            models.push(BLASTER_GLB.into());
+        }
         let refs: Vec<&str> = models.iter().map(String::as_str).collect();
         declare_models(&mut doc, &refs);
         // The bosses are the kit's one skinned-walker set that comes and
@@ -14267,12 +14683,7 @@ impl CityAction {
         // a corpse removal or the next boss never changes the GPU mesh
         // key (the 2026-11-17 freeze: the key change re-parsed and
         // re-uploaded every model in the set, seconds on a phone).
-        // The companions join the same pin (meta round M2): all three
-        // are pinned whether equipped or not, so a companion switch —
-        // like a boss spawn — never moves the key either, and the
-        // renderer's title pre-warm parses them before any run.
-        let mut walker_refs: Vec<&str> = BOSSES.iter().map(|b| b.glb).collect();
-        walker_refs.extend(COMPANION_DEFS.iter().map(|c| c.glb));
+        let walker_refs: Vec<&str> = BOSSES.iter().map(|b| b.glb).collect();
         declare_walkers(&mut doc, &walker_refs);
         // The magic VFX clouds ride every doc from the first frame:
         // the declaration is what uploads the atlas before any cast
@@ -14294,7 +14705,9 @@ impl CityAction {
         // values as game #2 (14 points, r 0.62, size 0.2, the same
         // teal). Declared in every doc from the first frame (the
         // first-occurrence rule); pure sprite state, no sim reads it.
-        {
+        // An FPS session skips the ring: a circle of points at the
+        // camera's own feet would hang in the eye-level frame.
+        if !self.fps {
             let ring: Vec<[f32; 3]> = (0..14)
                 .map(|i| {
                     let a = i as f32 / 14.0 * std::f32::consts::TAU;
@@ -14312,89 +14725,6 @@ impl CityAction {
                 size: 0.2,
                 ..PointCloud::default()
             });
-        }
-        // Leonard's aura ring (meta round M2): the hero ring's
-        // pattern in gold, under the buffer — the aura's source
-        // made visible. Declared in every doc of a Leonard run
-        // from the first frame, like the hero's.
-        if self.companion_idx == Some(COMP_LEONARD) {
-            let ring: Vec<[f32; 3]> = (0..14)
-                .map(|i| {
-                    let a = i as f32 / 14.0 * std::f32::consts::TAU;
-                    [
-                        self.companion.x + a.cos() * 0.62,
-                        0.06,
-                        self.companion.z + a.sin() * 0.62,
-                    ]
-                })
-                .collect();
-            doc.points.push(PointCloud {
-                id: "fx:aura-ring".into(),
-                positions: ring,
-                color: [255, 214, 120, 255],
-                size: 0.2,
-                ..PointCloud::default()
-            });
-        }
-        // The companion's role ring (companion fix, 2026-11-19):
-        // the hero ring's pattern under HER feet, tinted by role.
-        // At phone scale Megan read as a plain bystander standing
-        // in the pack (Saka: 「普通のおじさん」) — a coloured ring
-        // is what marks an ally in a grey-on-grey brawl. Leonard's
-        // gold aura ring above already plays this part for him;
-        // Megan wears soft green, Nightshade purple. Declared in
-        // every doc of a run that brings her, from the first
-        // frame, like the hero's.
-        let comp_ring = match self.companion_idx {
-            Some(COMP_MEGAN) => Some([110, 240, 130, 255]),
-            Some(COMP_NIGHTSHADE) => Some([200, 130, 255, 255]),
-            _ => None,
-        };
-        if let Some(color) = comp_ring {
-            let ring: Vec<[f32; 3]> = (0..14)
-                .map(|i| {
-                    let a = i as f32 / 14.0 * std::f32::consts::TAU;
-                    [
-                        self.companion.x + a.cos() * 0.62,
-                        0.06,
-                        self.companion.z + a.sin() * 0.62,
-                    ]
-                })
-                .collect();
-            doc.points.push(PointCloud {
-                id: "fx:companion-ring".into(),
-                positions: ring,
-                color,
-                size: 0.2,
-                ..PointCloud::default()
-            });
-        }
-        // The showcase mates wear their own rings (2026-11-21):
-        // Nightshade her purple role ring, Leonard his gold aura
-        // ring — the same two patterns the primary slot draws for
-        // them in their own runs, on their own point clouds so
-        // all three read at once.
-        if self.showcase {
-            for m in self.showcase_mates.iter() {
-                let (id, color) = match m.idx {
-                    COMP_NIGHTSHADE => ("fx:companion-ring-nightshade", [200, 130, 255, 255]),
-                    COMP_LEONARD => ("fx:aura-ring-leonard", [255, 214, 120, 255]),
-                    _ => continue,
-                };
-                let ring: Vec<[f32; 3]> = (0..14)
-                    .map(|i| {
-                        let a = i as f32 / 14.0 * std::f32::consts::TAU;
-                        [m.core.x + a.cos() * 0.62, 0.06, m.core.z + a.sin() * 0.62]
-                    })
-                    .collect();
-                doc.points.push(PointCloud {
-                    id: id.into(),
-                    positions: ring,
-                    color,
-                    size: 0.2,
-                    ..PointCloud::default()
-                });
-            }
         }
         // The follow camera (redesign of 2026-11-16): the smoothed
         // focus at a 60-degree look-down, far enough back that the
@@ -14414,7 +14744,14 @@ impl CityAction {
         doc.cameras.push(WorldCamera {
             id: "camera:main".into(),
             kind: "camera".into(),
-            name: "chase".into(),
+            // An FPS session's camera is named "eye": the
+            // renderer's documented first-person handling (the
+            // player-body rule in world_doc) keys on the name.
+            name: if self.fps {
+                "eye".into()
+            } else {
+                "chase".into()
+            },
             position: [v.eye[0] + sh.0, v.eye[1] + sh.1, v.eye[2]],
             target: v.target,
             fov: v.fov,
@@ -14449,6 +14786,105 @@ impl CityAction {
     /// as the third section in M2. Rows follow the stage cards'
     /// language; a price the wallet cannot pay is drawn red, an
     /// equipped weapon reads STARTING, a maxed row reads MAX.
+    /// The arena shop's painter (arena round): the catalog's
+    /// header and upgrade-row language, nothing else — the mode
+    /// keeps exactly one meta layer, and this screen is it.
+    fn draw_arena_shop(&self, list: &mut DrawList, w: f32, h: f32) {
+        let s = hud_scale(w, h);
+        list.quads.push(Quad::new(0.0, 0.0, w, h, [6, 8, 18, 165]));
+        list.texts.push(
+            TextQuad::new(
+                "UPGRADES",
+                16.0 * s,
+                16.0 * s,
+                24.0 * s,
+                [255, 214, 120, 255],
+            )
+            .with_face(TextFace::Display),
+        );
+        list.texts.push(
+            TextQuad::new(
+                &format!("COINS {}", self.meta.coins),
+                w - 16.0 * s,
+                20.0 * s,
+                16.0 * s,
+                [255, 214, 120, 255],
+            )
+            .aligned(TextAlign::Right),
+        );
+        if self.catalog_notice > 0.0 {
+            list.texts.push(
+                TextQuad::new(
+                    "NOT ENOUGH COINS",
+                    w * 0.5,
+                    44.0 * s,
+                    15.0 * s,
+                    [255, 130, 115, 255],
+                )
+                .aligned(TextAlign::Center),
+            );
+        }
+        let (rows, back) = arena_shop_layout(w, h, self.upgrade_table.rows().len());
+        for (ui, r) in rows.iter().enumerate() {
+            let mut bg = Quad::new(r[0], r[1], r[2], r[3], [22, 27, 48, 245]);
+            bg.radius = 8.0 * s;
+            list.quads.push(bg);
+            let def = &self.upgrade_table.rows()[ui];
+            let lv = self.meta.upgrades.level(&def.id);
+            let bonus = self.upgrade_table.bonus(&self.meta.upgrades, &def.stat);
+            let bonus_txt = if def.stat == "max_hp" {
+                format!("+{bonus:.0}")
+            } else {
+                bonus_pct(bonus)
+            };
+            list.texts.push(TextQuad::new(
+                &format!(
+                    "{} Lv {}/{}  {}",
+                    def.id.to_uppercase(),
+                    lv,
+                    def.max_level,
+                    bonus_txt
+                ),
+                r[0] + 13.0 * s,
+                r[1] + (r[3] - 13.0 * s) / 2.0,
+                13.0 * s,
+                [255, 232, 175, 255],
+            ));
+            let (label, color) = match self.upgrade_table.next_cost(&self.meta.upgrades, &def.id) {
+                None => ("MAX".to_string(), [110, 116, 138, 255]),
+                Some(cost) => (
+                    format!("{cost}"),
+                    if self.meta.coins >= cost {
+                        [255, 214, 120, 255]
+                    } else {
+                        [255, 120, 110, 255]
+                    },
+                ),
+            };
+            list.texts.push(
+                TextQuad::new(
+                    &label,
+                    r[0] + r[2] - 10.0 * s,
+                    r[1] + (r[3] - 13.0 * s) / 2.0,
+                    13.0 * s,
+                    color,
+                )
+                .aligned(TextAlign::Right),
+            );
+        }
+        pill_button(
+            list,
+            back[0],
+            back[1],
+            back[2],
+            back[3],
+            "BACK",
+            15.0 * s,
+            [22, 27, 48, 245],
+            [255, 214, 120, 255],
+        );
+    }
+
     fn draw_catalog(&self, list: &mut DrawList, w: f32, h: f32) {
         let s = hud_scale(w, h);
         list.quads.push(Quad::new(0.0, 0.0, w, h, [6, 8, 18, 165]));
@@ -14486,7 +14922,6 @@ impl CityAction {
         }
         let layout = catalog_layout(w, h, &self.spec.meta);
         for (at, label) in [
-            (layout.companions_at, "COMPANIONS"),
             (layout.arsenal_at, "ARSENAL"),
             (layout.upgrades_at, "UPGRADES"),
         ] {
@@ -14593,58 +15028,6 @@ impl CityAction {
                     );
                 }
             }
-            if let Some(ci) = row.companion {
-                let entry = &self.spec.meta.catalog[ci];
-                let owned = self.meta.owns(&entry.id);
-                let equipped = self.meta.equipped_companion.as_deref() == Some(entry.id.as_str());
-                // The role's accent bar: healer green, buffer gold,
-                // caster violet — her colour wherever she appears.
-                let accent = match entry.id.as_str() {
-                    "comp.megan" => [110, 255, 170],
-                    "comp.leonard" => [255, 214, 120],
-                    _ => [190, 150, 255],
-                };
-                list.quads.push(Quad::new(
-                    r[0],
-                    r[1],
-                    5.0 * s,
-                    r[3],
-                    [accent[0], accent[1], accent[2], 255],
-                ));
-                list.texts.push(TextQuad::new(
-                    &format!("{} — {}", entry.name, entry.role),
-                    r[0] + 13.0 * s,
-                    r[1] + 5.0 * s,
-                    16.0 * s,
-                    [255, 232, 175, 255],
-                ));
-                list.texts.push(TextQuad::new(
-                    &entry.desc,
-                    r[0] + 13.0 * s,
-                    r[1] + r[3] * 0.54,
-                    11.0 * s,
-                    [170, 176, 198, 255],
-                ));
-                let (action, color) = if equipped {
-                    ("WITH YOU".to_string(), [120, 235, 170, 255])
-                } else if owned {
-                    ("BRING".to_string(), [206, 214, 232, 255])
-                } else if self.meta.coins >= entry.price {
-                    (format!("{}", entry.price), [255, 214, 120, 255])
-                } else {
-                    (format!("{}", entry.price), [255, 120, 110, 255])
-                };
-                list.texts.push(
-                    TextQuad::new(
-                        &action,
-                        r[0] + r[2] - 10.0 * s,
-                        r[1] + 6.0 * s,
-                        14.0 * s,
-                        color,
-                    )
-                    .aligned(TextAlign::Right),
-                );
-            }
             if let Some(ui) = row.upgrade {
                 let def = &self.upgrade_table.rows()[ui];
                 let lv = self.meta.upgrades.level(&def.id);
@@ -14710,6 +15093,127 @@ impl CityAction {
         let s = hud_scale(w, h);
         let mut list = DrawList::default();
         if !matches!(self.flow.phase, FlowPhase::Play | FlowPhase::Pause) {
+            return list;
+        }
+        // The FPS spike's HUD (fps round): crosshair, stick, FIRE
+        // disc and the two readouts — nothing of the campaign's.
+        if self.fps {
+            return self.hud_fps(w, h, s);
+        }
+        // The arena's difficulty beat (arena round): the stage
+        // beat's twin — the run has not begun, the field idles
+        // behind a dim, and three difficulty cards stand where the
+        // stage cards stood. The wallet chip rides the top-right
+        // and the UPGRADES pill under the cards is the mode's one
+        // meta door.
+        if self.arena_picking {
+            list.quads.push(Quad::new(0.0, 0.0, w, h, [6, 8, 18, 150]));
+            if self.arena_shop {
+                self.draw_arena_shop(&mut list, w, h);
+                return list;
+            }
+            let rects = stage_card_rects(w, h);
+            list.texts.push(
+                TextQuad::new(
+                    "ARENA",
+                    w * 0.5,
+                    rects[0][1] - 52.0 * s,
+                    27.0 * s,
+                    [255, 214, 120, 255],
+                )
+                .with_face(TextFace::Display)
+                .aligned(TextAlign::Center),
+            );
+            let accent = STAGES[0].accent;
+            for (i, r) in rects.iter().enumerate() {
+                let d = &self.spec.arena.difficulties[i];
+                if i == self.arena_difficulty {
+                    let mut frame = Quad::new(
+                        r[0] - 3.0 * s,
+                        r[1] - 3.0 * s,
+                        r[2] + 6.0 * s,
+                        r[3] + 6.0 * s,
+                        accent,
+                    );
+                    frame.radius = 12.0 * s;
+                    list.quads.push(frame);
+                }
+                let mut bg = Quad::new(r[0], r[1], r[2], r[3], [22, 27, 48, 245]);
+                bg.radius = 10.0 * s;
+                list.quads.push(bg);
+                list.quads
+                    .push(Quad::new(r[0], r[1], 6.0 * s, r[3], accent));
+                list.texts.push(
+                    TextQuad::new(
+                        &d.name,
+                        r[0] + 18.0 * s,
+                        r[1] + 14.0 * s,
+                        24.0 * s,
+                        [255, 232, 175, 255],
+                    )
+                    .with_face(TextFace::Display),
+                );
+                list.texts.push(TextQuad::new(
+                    &d.sub,
+                    r[0] + 18.0 * s,
+                    r[1] + 44.0 * s,
+                    14.0 * s,
+                    [206, 214, 232, 255],
+                ));
+                let detail = if d.count_add == 0 {
+                    format!(
+                        "ENEMY HP {:.0}% - DMG {:.0}%",
+                        d.hp_mult * 100.0,
+                        d.dmg_mult * 100.0
+                    )
+                } else {
+                    format!(
+                        "ENEMY HP {:.0}% - DMG {:.0}% - FOES {:+}",
+                        d.hp_mult * 100.0,
+                        d.dmg_mult * 100.0,
+                        d.count_add
+                    )
+                };
+                list.texts.push(TextQuad::new(
+                    &detail,
+                    r[0] + 18.0 * s,
+                    r[1] + 66.0 * s,
+                    12.0 * s,
+                    [170, 176, 198, 255],
+                ));
+            }
+            list.texts.push(
+                TextQuad::new(
+                    "TAP A DIFFICULTY TO START",
+                    w * 0.5,
+                    rects[2][1] + rects[2][3] + 16.0 * s,
+                    14.0 * s,
+                    [170, 176, 198, 255],
+                )
+                .aligned(TextAlign::Center),
+            );
+            list.texts.push(
+                TextQuad::new(
+                    &format!("COINS {}", self.meta.coins),
+                    w - 14.0 * s,
+                    14.0 * s,
+                    16.0 * s,
+                    [255, 214, 120, 255],
+                )
+                .aligned(TextAlign::Right),
+            );
+            let btn = catalog_button_rect(w, h);
+            pill_button(
+                &mut list,
+                btn[0],
+                btn[1],
+                btn[2],
+                btn[3],
+                "UPGRADES",
+                15.0 * s,
+                [22, 27, 48, 245],
+                [255, 214, 120, 255],
+            );
             return list;
         }
         // The stage-select beat (v5): the run has not begun — the
@@ -14823,27 +15327,6 @@ impl CityAction {
                         [206, 214, 232, 255]
                     },
                 ));
-                // Who walks with you (meta round M2, META-DESIGN
-                // §7.1): the equipped companion, named on every
-                // card — the run brings her whichever stage starts.
-                if let Some(entry) = self
-                    .meta
-                    .equipped_companion
-                    .as_deref()
-                    .and_then(|id| self.spec.meta.entry(id))
-                {
-                    list.texts.push(TextQuad::new(
-                        &format!("WITH {} — {}", entry.name, entry.role),
-                        r[0] + 18.0 * s,
-                        r[1] + 76.0 * s,
-                        11.0 * s,
-                        if locked {
-                            [110, 116, 138, 255]
-                        } else {
-                            [150, 220, 180, 255]
-                        },
-                    ));
-                }
             }
             list.texts.push(
                 TextQuad::new(
@@ -15328,41 +15811,50 @@ impl CityAction {
                 TextQuad::new(label, c.0, c.1 + 1.0 * s, 12.5 * s, ink).aligned(TextAlign::Center),
             );
         };
-        face(
-            &mut list,
-            mc,
-            if melee_held { mr * 0.92 } else { mr },
-            if melee_held {
-                [255, 170, 70, 245]
-            } else {
-                [200, 110, 40, 215]
-            },
-            &melee_label,
-            false,
-            false,
-        );
-        // The equipped weapon's name under the MELEE button (the
-        // revival's only standing label): the word and the
-        // element's colour say what is in hand — there is no weapon
-        // button and no weapon chip to say it with.
-        {
-            let el = weapon_element(self.weapon());
-            let tint = tier_tint(el, 2);
-            let col = if el == Element::Neutral {
-                [205, 210, 225, 230]
-            } else {
-                [tint[0] as u8, tint[1] as u8, tint[2] as u8, 240]
-            };
-            list.texts.push(
-                TextQuad::new(
-                    WEAPON_META[self.weapon_idx].name,
-                    mc.0,
-                    h - 44.0 * s,
-                    11.0 * s,
-                    col,
-                )
-                .aligned(TextAlign::Center),
+        if self.arena {
+            // No MELEE button in the arena (arena round): the
+            // sword is automatic, and the disc's spot carries a
+            // dim AUTO marker saying so — drawn, never hit-tested
+            // (a touch there is a stick touch, like anywhere else
+            // on the field).
+            disc(&mut list, mc, mr, [38, 42, 64, 190], "AUTO", true);
+        } else {
+            face(
+                &mut list,
+                mc,
+                if melee_held { mr * 0.92 } else { mr },
+                if melee_held {
+                    [255, 170, 70, 245]
+                } else {
+                    [200, 110, 40, 215]
+                },
+                &melee_label,
+                false,
+                false,
             );
+            // The equipped weapon's name under the MELEE button (the
+            // revival's only standing label): the word and the
+            // element's colour say what is in hand — there is no weapon
+            // button and no weapon chip to say it with.
+            {
+                let el = weapon_element(self.weapon());
+                let tint = tier_tint(el, 2);
+                let col = if el == Element::Neutral {
+                    [205, 210, 225, 230]
+                } else {
+                    [tint[0] as u8, tint[1] as u8, tint[2] as u8, 240]
+                };
+                list.texts.push(
+                    TextQuad::new(
+                        WEAPON_META[self.weapon_idx].name,
+                        mc.0,
+                        h - 44.0 * s,
+                        11.0 * s,
+                        col,
+                    )
+                    .aligned(TextAlign::Center),
+                );
+            }
         }
         // The MAGIC button wears the spell's colour: the selected
         // element at rest, the locked-in element (and its tier's
@@ -15863,14 +16355,6 @@ impl CityAction {
                 ));
             }
         }
-        // World popups last, over the field: Megan's "+9" rising
-        // off the hero is the heal made visible, and Nightshade's
-        // damage numbers rise off her targets in her purple.
-        if !self.floats.is_empty() || !self.companion_floats.is_empty() {
-            let view = self.cam_view();
-            self.floats.draw(&mut list, &view, w, h, s);
-            self.companion_floats.draw(&mut list, &view, w, h, s);
-        }
         list
     }
 
@@ -16052,6 +16536,23 @@ impl CityAction {
             obj.insert("loop_unlocked".into(), json!(self.meta.loop_level));
             obj.insert("loop_sel".into(), json!(self.meta.loop_sel));
             obj.insert("selecting".into(), json!(self.selecting));
+            // The arena readouts (arena round): the mode flag, its
+            // beat, the difficulty in play (1-based, the card's own
+            // number) and the shop's state.
+            obj.insert("arena".into(), json!(self.arena));
+            obj.insert("arena_picking".into(), json!(self.arena_picking));
+            obj.insert("arena_difficulty".into(), json!(self.arena_difficulty + 1));
+            obj.insert("arena_shop".into(), json!(self.arena_shop));
+            // The FPS spike's readouts (fps round): the mode flag,
+            // the view angles and the session's tallies.
+            obj.insert("fps".into(), json!(self.fps));
+            obj.insert("fps_yaw".into(), json!(self.fps_yaw));
+            obj.insert("fps_pitch".into(), json!(self.fps_pitch));
+            obj.insert("fps_ammo".into(), json!(self.fps_ammo));
+            obj.insert("fps_shots".into(), json!(self.fps_shots));
+            obj.insert("fps_hits".into(), json!(self.fps_hits));
+            obj.insert("fps_kills".into(), json!(self.fps_kills));
+            obj.insert("fps_cleared".into(), json!(self.fps_cleared));
             obj.insert("unlocked".into(), json!(self.progress.reached()));
             obj.insert("cleared".into(), json!(self.progress.cleared));
             obj.insert(
@@ -16077,7 +16578,13 @@ impl CityAction {
                 obj.insert(
                     "result".into(),
                     json!({
-                        "key": format!("city_action_s{}", self.stage + 1),
+                        // Arena runs board under their own key:
+                        // their scores never mix into a stage's.
+                        "key": if self.arena {
+                            "city_action_arena".to_string()
+                        } else {
+                            format!("city_action_s{}", self.stage + 1)
+                        },
                         "columns": columns,
                         "top_n": 5,
                         "sort": "score",
@@ -16191,53 +16698,6 @@ impl CityAction {
             );
             obj.insert("upgrades".into(), self.meta.upgrades.to_value());
             obj.insert("cataloging".into(), json!(self.cataloging));
-            // The companion readout (meta round M2): who walks
-            // with the hero (the run's resolved companion), where
-            // she stands, whether Leonard's aura holds the hero,
-            // and her run counters — the probe's eyes on the roles.
-            obj.insert(
-                "companion".into(),
-                json!(self.companion_idx.map(|i| COMPANION_DEFS[i].id)),
-            );
-            obj.insert(
-                "companion_pos".into(),
-                json!([
-                    (self.companion.x * 100.0).round() / 100.0,
-                    (self.companion.z * 100.0).round() / 100.0
-                ]),
-            );
-            obj.insert(
-                "companion_casting".into(),
-                json!(self.companion.is_casting()),
-            );
-            obj.insert("aura_on".into(), json!(self.aura_on));
-            // The showcase readout (2026-11-21): the flag, and
-            // each mate's place and cast state — the probe's eyes
-            // on the diorama's extra followers.
-            obj.insert("showcase".into(), json!(self.showcase));
-            if self.showcase {
-                obj.insert(
-                    "showcase_mates".into(),
-                    json!(self
-                        .showcase_mates
-                        .iter()
-                        .map(|m| {
-                            json!({
-                                "id": COMPANION_DEFS[m.idx].id,
-                                "pos": [
-                                    (m.core.x * 100.0).round() / 100.0,
-                                    (m.core.z * 100.0).round() / 100.0
-                                ],
-                                "casting": m.core.is_casting(),
-                            })
-                        })
-                        .collect::<Vec<_>>()),
-                );
-            }
-            obj.insert("companion_casts".into(), json!(self.companion_casts));
-            obj.insert("companion_heals".into(), json!(self.companion_heals));
-            obj.insert("companion_bolts".into(), json!(self.companion_bolts));
-            obj.insert("in_combat".into(), json!(self.in_combat_window()));
             // The mission readout: the live goal post (kind, kills
             // still owed, the clock), or null between missions —
             // plus the run's mission score.
@@ -16393,6 +16853,13 @@ impl Kit for CityAction {
         self.step_sim(dt)
     }
     fn follow(&mut self, dt: f32) {
+        // The FPS spike's camera is the hero himself (fps round):
+        // no trailing focus to ease, and no top-down sight line to
+        // cut buildings along — the eye-level frame keeps every
+        // wall whole.
+        if self.fps {
+            return;
+        }
         // The camera's look point trails the hero exponentially
         // (design memo §3.2): stiff enough that a dodge's burst does
         // not throw the frame, with the lag capped so a
@@ -16496,6 +16963,39 @@ impl crate::kit_host::KitHost for CityAction {
         if self.flow.phase != FlowPhase::Play {
             return false;
         }
+        // The FPS spike (fps round): no pill, card or catalog owns
+        // a tap here — the touch stream's own routing (fps_touch)
+        // is the whole input story, so a mouse tap claims nothing.
+        if self.fps {
+            return false;
+        }
+        // While the arena's difficulty beat waits the cards (and
+        // the shop) are the target, the stage beat's twin road.
+        if self.arena_picking {
+            let (w, h) = (width as f32, height as f32);
+            if self.beat_tap_duplicate(x, y) {
+                return true;
+            }
+            self.beat_tap_record(x, y);
+            if self.arena_shop {
+                return self.arena_shop_tap(x, y, w, h);
+            }
+            let btn = catalog_button_rect(w, h);
+            if x >= btn[0] && x <= btn[0] + btn[2] && y >= btn[1] && y <= btn[1] + btn[3] {
+                self.arena_shop = true;
+                return true;
+            }
+            for (i, r) in stage_card_rects(width as f32, height as f32)
+                .iter()
+                .enumerate()
+            {
+                if x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3] {
+                    self.pick_difficulty(i);
+                    return !self.arena_picking;
+                }
+            }
+            return false;
+        }
         // While the stage-select beat waits the cards are the target.
         if self.selecting {
             let (w, h) = (width as f32, height as f32);
@@ -16585,6 +17085,35 @@ impl crate::kit_host::KitHost for CityAction {
             self.cataloging = true;
             return true;
         }
+        // The arena shop's keys (arena round): Escape backs out of
+        // it, and on the difficulty beat U opens it — the desktop
+        // twins of the screen's taps.
+        if down && self.flow.phase == FlowPhase::Play && self.arena_shop {
+            if matches!(name, "Escape" | "Backspace") {
+                self.arena_shop = false;
+                return true;
+            }
+            return false;
+        }
+        if down
+            && self.flow.phase == FlowPhase::Play
+            && self.arena_picking
+            && matches!(name, "u" | "U")
+        {
+            self.arena_shop = true;
+            return true;
+        }
+        // While the arena's difficulty beat waits, 1/2/3 pick a
+        // difficulty — the desktop twin of the card tap.
+        if down && self.flow.phase == FlowPhase::Play && self.arena_picking {
+            match name {
+                "1" => self.pick_difficulty(0),
+                "2" => self.pick_difficulty(1),
+                "3" => self.pick_difficulty(2),
+                _ => return false,
+            }
+            return true;
+        }
         // While the stage-select beat waits, 1/2/3 pick a stage —
         // the desktop twin of the card tap. The arrow keys work the
         // loop dial (M3), once a loop above 1 is unlocked.
@@ -16644,7 +17173,25 @@ impl crate::kit_host::KitHost for CityAction {
             }
             return true;
         }
-        if down && self.flow.phase == FlowPhase::Play {
+        // The FPS spike's desktop look (fps round): the arrow
+        // keys turn and tilt the view in fixed steps — the drag's
+        // twin for a keyboard check. Turning right is a falling
+        // yaw under this kit's view basis, so ArrowRight subtracts.
+        if down && self.flow.phase == FlowPhase::Play && self.fps {
+            match name {
+                "ArrowLeft" => self.fps_yaw += 0.22,
+                "ArrowRight" => self.fps_yaw -= 0.22,
+                "ArrowUp" => {
+                    self.fps_pitch = (self.fps_pitch + 0.1).clamp(FPS_PITCH_MIN, FPS_PITCH_MAX)
+                }
+                "ArrowDown" => {
+                    self.fps_pitch = (self.fps_pitch - 0.1).clamp(FPS_PITCH_MIN, FPS_PITCH_MAX)
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        if down && self.flow.phase == FlowPhase::Play && !self.fps {
             match name {
                 "1" => self.set_count(0),
                 "2" => self.set_count(1),
@@ -16683,10 +17230,9 @@ impl crate::kit_host::KitHost for CityAction {
         // An experiment session (`?look=bg`) never writes: the page
         // shares this slug's save slot with the shipped game, and a
         // look test must not move the campaign's unlocks or bests.
-        // (The page skips a null save, so nothing is stored.) The
-        // companion showcase (`?look=companions`) follows the same
-        // rule for the same reason.
-        if self.bg_exp || self.showcase {
+        // (The page skips a null save, so nothing is stored.) An
+        // FPS spike session keeps the same rule.
+        if self.bg_exp || self.fps {
             return None;
         }
         // The campaign progress plus the meta wallet as one `meta`
@@ -17239,44 +17785,6 @@ mod tests {
                 stage.def.half_angle
             );
         }
-    }
-
-    #[test]
-    fn nightshades_hits_float_their_damage_in_her_colour() {
-        // Device-feedback round 4 (2026-11-20): her bolts land
-        // visibly — a small purple damage number over the target,
-        // in her own floats instance (the hero's "+9" instance
-        // stays heal-only; hero damage numbers do not exist).
-        let mut g = companion_run("comp.nightshade");
-        assert_eq!(g.companion_idx, Some(COMP_NIGHTSHADE));
-        let (hx, hz) = g.hero;
-        solo(&mut g, 0, hx, hz - 1.2);
-        g.count_override = Some(1);
-        let bi = CityAction::body_idx(0);
-        g.bodies[bi].hp = 100_000.0;
-        g.bodies[bi].max_hp = 100_000.0;
-        g.face = std::f32::consts::PI;
-        for _ in 0..(12 * 60) {
-            g.hero = (hx, hz);
-            g.bodies[0].x = hx;
-            g.bodies[0].z = hz;
-            g.crowd[0].cd_left = 999.0;
-            g.bodies[bi].x = hx;
-            g.bodies[bi].z = hz - 1.2;
-            g.bodies[bi].state = BodyState::Active;
-            g.step(DT);
-            if !g.companion_floats.items.is_empty() {
-                break;
-            }
-        }
-        let f = g
-            .companion_floats
-            .items
-            .first()
-            .expect("her bolt floated its damage");
-        assert_eq!(f.color, CASTER_FLOAT_COLOR, "the number is her purple");
-        let n: i32 = f.text.parse().expect("the floater is a damage number");
-        assert!((1..=14).contains(&n), "her flat 7, affinity-shaped: {n}");
     }
 
     #[test]
@@ -18723,12 +19231,12 @@ mod tests {
             assert!(label.is_ascii(), "{label} is English");
         }
         // The meta round's words ride the same rule: the currency,
-        // every catalog name, role and description.
+        // every catalog name and description.
         let meta = &CityActionSpec::default().meta;
         assert!(meta.currency.name.is_ascii());
         for e in &meta.catalog {
             assert!(
-                e.name.is_ascii() && e.desc.is_ascii() && e.role.is_ascii(),
+                e.name.is_ascii() && e.desc.is_ascii(),
                 "{} posts English",
                 e.id
             );
@@ -20974,180 +21482,6 @@ mod tests {
     }
 
     #[test]
-    fn the_companion_showcase_rides_the_look_switch_only() {
-        // No switch in the world: the shipped game — one equipped
-        // companion at most, a save that flows, no mates anywhere
-        // in the document.
-        let plain = CityAction::from_json("{}").unwrap();
-        assert!(!plain.showcase);
-        assert!(crate::kit_host::KitHost::save_json(&plain).is_some());
-        assert_eq!(
-            plain
-                .doc
-                .walkers
-                .iter()
-                .filter(|w| w.id.starts_with("walker:comp"))
-                .count(),
-            if glb_ready(COMPANION_DEFS[COMP_MEGAN].glb) {
-                1
-            } else {
-                0
-            },
-            "the shipped game walks the one equipped companion \
-             (when her bake is mounted)"
-        );
-        assert!(
-            !plain
-                .doc
-                .points
-                .iter()
-                .any(|c| c.id.contains("nightshade") || c.id.contains("leonard")),
-            "no mate rings in the shipped doc"
-        );
-
-        // The switch the page merges from `?look=companions`, over
-        // a save that cleared the campaign and brings Leonard: the
-        // showcase overrides the save on both counts (stage 1,
-        // Megan in the primary slot, the mates beside her) and
-        // silences the save, so the watching never writes the
-        // campaign's.
-        let mut g = CityAction::from_json(
-            "{\"look\": \"companions\", \"save\": {\"cleared\": 3, \
-             \"best_score\": [100, 200, 300], \
-             \"meta\": {\"v\": 1, \"coins\": 5000, \"lifetime\": 5000, \
-             \"owned\": [\"wep.standard\", \"comp.megan\", \"comp.leonard\", \
-             \"comp.nightshade\"], \
-             \"equipped\": {\"weapon\": \"wep.standard\", \
-             \"companion\": \"comp.leonard\"}, \
-             \"upgrades\": {}, \"loop\": 1, \"loop_sel\": 1}}}",
-        )
-        .unwrap();
-        assert!(g.showcase);
-        assert_eq!(g.stage, 0, "the diorama is always stage 1");
-        assert!(crate::kit_host::KitHost::save_json(&g).is_none());
-        assert_eq!(
-            g.companion_idx,
-            Some(COMP_MEGAN),
-            "Megan walks the primary slot, not the save's Leonard"
-        );
-        assert_eq!(g.showcase_mates[0].idx, COMP_NIGHTSHADE);
-        assert_eq!(g.showcase_mates[1].idx, COMP_LEONARD);
-        // All three stand in the title document already, each on
-        // her own model, each wearing her ring. (Without a bake
-        // mounted — a clean checkout — she does not stand at all;
-        // her ring below is not model-gated and still declares.)
-        for def in COMPANION_DEFS {
-            if glb_ready(def.glb) {
-                assert!(
-                    g.doc
-                        .walkers
-                        .iter()
-                        .any(|w| w.gltf.as_deref() == Some(def.glb)),
-                    "{} stands in the doc",
-                    def.id
-                );
-            } else {
-                assert!(
-                    g.doc
-                        .walkers
-                        .iter()
-                        .all(|w| w.gltf.as_deref() != Some(def.glb)),
-                    "{} waits for her bake",
-                    def.id
-                );
-            }
-        }
-        for ring in [
-            "fx:companion-ring",
-            "fx:companion-ring-nightshade",
-            "fx:aura-ring-leonard",
-        ] {
-            assert!(
-                g.doc.points.iter().any(|c| c.id == ring),
-                "{ring} is declared"
-            );
-        }
-        // The mates stand on their stations, not on Megan's.
-        for m in g.showcase_mates.iter() {
-            let (ax, az) = m.core.anchor(g.hero, g.face);
-            let d = (ax - m.core.x).hypot(az - m.core.z);
-            assert!(
-                d < 1e-4,
-                "{} placed on her station: {d}",
-                COMPANION_DEFS[m.idx].id
-            );
-        }
-        let spread = (g.showcase_mates[0].core.x - g.showcase_mates[1].core.x)
-            .hypot(g.showcase_mates[0].core.z - g.showcase_mates[1].core.z);
-        assert!(spread > 1.0, "the stations spread the trio: {spread}");
-
-        // The run opens at once — no select beat, however much
-        // history the save carries — with the hero already
-        // scratched to the showcase fraction.
-        g.confirm();
-        assert!(!g.selecting, "the diorama never waits on the beat");
-        let frac = g.bodies[0].hp / g.bodies[0].max_hp;
-        assert!(
-            (frac - SHOWCASE_HERO_HP_FRAC).abs() < 1e-4,
-            "the hero opens scratched: {frac}"
-        );
-    }
-
-    #[test]
-    fn the_showcase_trio_plays_their_roles_and_files_nothing() {
-        let mut g = CityAction::from_json("{\"look\": \"companions\"}").unwrap();
-        g.confirm();
-        assert!(!g.selecting);
-        // Half a minute of diorama: the crowd converges on the
-        // plaza, Megan heals the scratched hero, Nightshade casts
-        // at the converging bodies, Leonard's aura holds the hero
-        // (his station is inside its radius) — and none of the
-        // campaign's machinery ever turns: no mission is offered,
-        // no boss is scheduled, nothing is filed.
-        let mut aura_seen = false;
-        let mut aura_channel_pinned = false;
-        for _ in 0..(30.0 * 60.0) as usize {
-            if g.level_pending {
-                g.apply_choice(g.level_choices[0]);
-            }
-            g.step(DT);
-            aura_seen |= g.aura_on;
-            if g.aura_on && !aura_channel_pinned {
-                // The aura's speed channel, read in the showcase
-                // while nothing else composes over it (no passives
-                // picked yet, no upgrades owned): exactly +8%.
-                assert!(
-                    (g.speed_mult() - (1.0 + AURA_SPEED_BONUS)).abs() < 1e-6,
-                    "the aura's speed channel reads in the showcase: {}",
-                    g.speed_mult()
-                );
-                aura_channel_pinned = true;
-            }
-            assert!(g.mission.is_none(), "no missions in the diorama");
-            assert!(!g.bodies[BOSS_INDEX].alive(), "no boss is ever scheduled");
-            assert!(!g.stage_clear, "the diorama never clears");
-        }
-        assert!(
-            g.companion_heals >= 1,
-            "Megan healed: {}",
-            g.companion_heals
-        );
-        assert!(
-            g.companion_bolts >= 1,
-            "Nightshade cast her bolt: {}",
-            g.companion_bolts
-        );
-        assert!(aura_seen, "Leonard's aura held the hero");
-        assert!(aura_channel_pinned, "the aura channel was there to pin");
-        // The hero is still standing (the diorama's revive saw to
-        // it, however the half minute went) and the session still
-        // files nothing.
-        assert!(g.bodies[0].alive(), "the hero is on his feet");
-        assert!(g.core.stats.alive, "no death was ever filed");
-        assert!(crate::kit_host::KitHost::save_json(&g).is_none());
-    }
-
-    #[test]
     fn the_bg_atmosphere_dresses_only_the_bg_doc() {
         // The default game: the magic clouds only, no decals, no
         // clutter, lamp halos at the shipped values — the doc is
@@ -21155,14 +21489,11 @@ mod tests {
         let plain = CityAction::from_json("{}").unwrap();
         // One magic cloud per fx kind (32 since the meta round's
         // gilded spark variants joined the table) + the hero ring
-        // (the 2026-11-18 port from world_survivor rides every doc)
-        // + the companion's role ring (companion-fix round,
-        // 2026-11-19: Megan is the default companion, so her green
-        // ring rides every doc too).
+        // (the 2026-11-18 port from world_survivor rides every doc).
         assert_eq!(
             plain.doc.points.len(),
-            magic_fx_spec().kinds.len() + 2,
-            "magic clouds + hero ring + companion ring"
+            magic_fx_spec().kinds.len() + 1,
+            "magic clouds + hero ring"
         );
         let count = |g: &CityAction, prefix: &str| {
             g.doc
@@ -21191,13 +21522,12 @@ mod tests {
 
         // BG mode: the atmosphere pool joins the doc after the
         // magic clouds, primed at reset — mist is on the streets
-        // from the first frame, at ankle height. (The +1 over the
-        // shipped count is the companion's role ring again.)
+        // from the first frame, at ankle height.
         let bg = CityAction::from_json("{\"look\": \"bg\"}").unwrap();
         assert_eq!(
             bg.doc.points.len(),
-            magic_fx_spec().kinds.len() + 3 + 2,
-            "magic + atmosphere clouds + hero ring + companion ring"
+            magic_fx_spec().kinds.len() + 3 + 1,
+            "magic + atmosphere clouds + hero ring"
         );
         let mist = bg
             .doc
@@ -21948,10 +22278,6 @@ mod tests {
         // any kill — here the pity counter (one short) proves the door
         // was used, by the snack it leaves.
         let mut g = playing();
-        // The pity door is what is under test; Megan's heal (meta
-        // round M2 — she rides every fresh kit) is pinned by her
-        // own tests, so this run brings nobody.
-        g.companion_idx = None;
         solo(&mut g, 0, 0.0, 4.5);
         g.bodies[0].hp = 30.0;
         g.heal_pity = PITY_KILLS - 1;
@@ -21970,7 +22296,6 @@ mod tests {
         // A thunder chain's second victim likewise: the bolt kills A,
         // the hop kills B, both counted, the pity drop lands.
         let mut g = playing();
-        g.companion_idx = None;
         knot(&mut g, &[(0.0, 1.0), (0.0, -1.2)]);
         g.bodies[0].hp = 30.0;
         g.heal_pity = PITY_KILLS - 1;
@@ -22274,9 +22599,8 @@ mod tests {
         assert!(g.bodies[0].alive(), "hp {} at 9.5 s", g.bodies[0].hp);
         assert!(g.bodies[0].hp < 100.0, "but the swarm is biting");
         let mut fell = false;
-        // Megan's heal buys him real time (9 HP a cast on the wider
-        // combat window since the companion-fix round, 2026-11-19):
-        // the fall outlasts the pre-buff 15 s — but the ring wins.
+        // No healer walks with him since the companion removal
+        // (2026-11-24): the ring wins on its own schedule.
         for _ in 0..(30.0 / DT) as usize {
             g.step(DT);
             if !g.core.stats.alive {
@@ -22922,7 +23246,7 @@ mod tests {
     fn an_old_save_loads_a_fresh_wallet_with_the_campaign_intact() {
         // A pre-meta save (no "meta" key at all): the campaign reads
         // exactly as before and the wallet starts fresh — the
-        // price-0 rows owned (STANDARD, Megan), the defaults
+        // price-0 rows owned (STANDARD), the defaults
         // equipped, every upgrade at zero.
         let g = saved_kit("{\"cleared\": 2, \"best_score\": [500, 300, null]}");
         assert_eq!(g.progress.cleared, 2);
@@ -22930,10 +23254,8 @@ mod tests {
         assert_eq!(g.meta.coins, 0);
         assert_eq!(g.meta.lifetime, 0);
         assert!(g.meta.owns("wep.standard"));
-        assert!(g.meta.owns("comp.megan"));
         assert!(!g.meta.owns("wep.swift"));
         assert_eq!(g.meta.equipped_weapon, "wep.standard");
-        assert_eq!(g.meta.equipped_companion.as_deref(), Some("comp.megan"));
         assert_eq!(g.meta.upgrades.level("atk"), 0);
         assert_eq!(g.meta.loop_level, 1);
     }
@@ -22968,11 +23290,42 @@ mod tests {
             g.meta.equipped_weapon, "wep.standard",
             "unowned equip reverts"
         );
-        assert_eq!(g.meta.equipped_companion.as_deref(), Some("comp.megan"));
+        assert!(
+            !g.meta.owns("comp.megan"),
+            "a companion id from an old save drops like any unknown id"
+        );
         assert_eq!(g.meta.upgrades.level("atk"), 10, "levels clamp to the cap");
         assert_eq!(g.meta.upgrades.level("hp"), 3);
         assert_eq!(g.meta.loop_level, 1, "loops wait for the all-clear");
         assert_eq!(g.meta.loop_sel, 1);
+    }
+
+    #[test]
+    fn a_companion_round_save_loads_with_its_companions_ignored() {
+        // A save written while companions shipped (removed
+        // 2026-11-24): owned companion ids and an equipped
+        // companion ride in the meta object. The load must not
+        // fail and must not reset the wallet or the campaign —
+        // the companion data is simply ignored, and the next
+        // save no longer carries it.
+        let g = saved_kit(
+            "{\"cleared\": 2, \"best_score\": [500, 300, null], \"meta\": {\"v\": 1, \
+             \"coins\": 700, \"lifetime\": 900, \
+             \"owned\": [\"wep.standard\", \"wep.swift\", \"comp.megan\", \"comp.leonard\"], \
+             \"equipped\": {\"weapon\": \"wep.swift\", \"companion\": \"comp.leonard\"}, \
+             \"upgrades\": {\"atk\": 2}, \"loop\": 1, \"loop_sel\": 1}}",
+        );
+        assert_eq!(g.progress.cleared, 2, "the campaign is intact");
+        assert_eq!(g.meta.coins, 700, "the wallet is intact");
+        assert!(g.meta.owns("wep.swift"));
+        assert_eq!(g.meta.equipped_weapon, "wep.swift");
+        assert!(!g.meta.owns("comp.megan"));
+        assert!(!g.meta.owns("comp.leonard"));
+        let saved = crate::kit_host::KitHost::save_json(&g).expect("the kit still saves");
+        assert!(
+            !saved.contains("comp.megan") && !saved.contains("comp.leonard"),
+            "the next save drops the companion data: {saved}"
+        );
     }
 
     #[test]
@@ -23363,12 +23716,9 @@ mod tests {
         assert_eq!(glow_color, [1.0, 0.78, 0.32]);
         // The gilded spark kinds exist beside their bases, same
         // frames, tier tints — declared with the pool, so a starred
-        // sword's first cut introduces nothing mid-run. (M2 appended
-        // Megan's heal sparkle after them: 32 + 1.)
+        // sword's first cut introduces nothing mid-run.
         let spec = magic_fx_spec();
-        assert_eq!(spec.kinds.len(), 33);
-        assert_eq!(spec.kinds[FX_HEAL_SPARKLE].name, "heal_sparkle");
-        assert_eq!(spec.kinds[FX_HEAL_SPARKLE].color, [110, 255, 170]);
+        assert_eq!(spec.kinds.len(), 32);
         assert_eq!(
             spec.kinds[star_spark_kind(FX_MELEE_SPARK, 2)].color,
             [255, 217, 145]
@@ -25067,428 +25417,50 @@ mod tests {
         );
     }
 
-    // ---- meta round M2: companions (META-DESIGN §2) ----
+    // ------------------------------------------------------------ arena ----
+    // The arena mode (arena round, 2026-11-24): a `?look=arena`
+    // session — one small arena, auto-melee, difficulty 1/2/3, no
+    // companions, no weapon cards, coins and stat upgrades as the
+    // only meta. The campaign tests above never set the flag, and
+    // these never unset it.
 
-    /// A kit whose save equips `comp` (owning all three companions).
-    fn companion_kit(comp: &str) -> CityAction {
-        saved_kit(&format!(
-            "{{\"best_score\": [100, null, null], \
-             \"meta\": {{\"v\": 1, \"coins\": 5000, \"lifetime\": 5000, \
-             \"owned\": [\"wep.standard\", \"comp.megan\", \"comp.leonard\", \"comp.nightshade\"], \
-             \"equipped\": {{\"weapon\": \"wep.standard\", \"companion\": \"{comp}\"}}, \
-             \"upgrades\": {{}}, \"loop\": 1, \"loop_sel\": 1}}}}"
-        ))
+    /// A kit loaded as an arena session, at its title.
+    fn arena_kit(save: &str) -> CityAction {
+        CityAction::from_json(&format!("{{\"look\": \"arena\", \"save\": {save}}}")).unwrap()
     }
 
-    /// A companion kit with the run actually started (the save's
-    /// recorded best opens the select beat; pick stage 1).
-    fn companion_run(comp: &str) -> CityAction {
-        let mut g = companion_kit(comp);
+    /// One tap through the real touch path (begin + end).
+    fn tap(g: &mut CityAction, x: f32, y: f32) {
+        let ev = |phase| PointerEvent {
+            id: 7,
+            x,
+            y,
+            phase,
+            pressure: 1.0,
+        };
+        g.touch_ev(ev(PointerPhase::Begin), 390, 844);
+        g.touch_ev(ev(PointerPhase::End), 390, 844);
+    }
+
+    #[test]
+    fn arena_opens_on_its_difficulty_beat() {
+        let mut g = arena_kit("{}");
+        assert!(g.arena);
         g.confirm();
-        assert!(g.selecting, "the recorded save opens the beat");
-        g.pick_stage(0);
+        // Title -> difficulty, always: no stage select, no
+        // first-run shortcut past the pick.
+        assert!(g.arena_picking);
         assert!(!g.selecting);
-        g
-    }
-
-    #[test]
-    fn megan_heals_in_combat_on_her_cooldowns() {
-        // The hurt-band cooldown (hero under 35%): casts land at
-        // ~0.9 s and ~7.9 s — two heals inside 8.5 s of combat.
-        let mut g = companion_run("comp.megan");
-        assert_eq!(g.companion_idx, Some(COMP_MEGAN));
-        for i in 0..MAX_CROWD {
-            g.crowd[i].parked = true;
-            g.bodies[CityAction::body_idx(i)].state = BodyState::Dead;
-        }
-        g.count_override = Some(0);
-        g.bodies[0].hp = 30.0;
-        for _ in 0..(8.5 * 60.0) as usize {
-            g.last_combat_t = g.stage_t; // the fight is ongoing
-            g.step(DT);
-        }
-        assert_eq!(g.companion_heals, 2, "the 7 s hurt-band cycle");
-        assert!(
-            (g.bodies[0].hp - 48.0).abs() < 0.01,
-            "two heals of exactly HEAL_AMOUNT: {}",
-            g.bodies[0].hp
-        );
-        // The full-HP-band cooldown (hero at 50%): the second cast
-        // starts at 10 s and lands after this window — one heal.
-        let mut g = companion_run("comp.megan");
-        for i in 0..MAX_CROWD {
-            g.crowd[i].parked = true;
-            g.bodies[CityAction::body_idx(i)].state = BodyState::Dead;
-        }
-        g.count_override = Some(0);
-        g.bodies[0].hp = 50.0;
-        for _ in 0..(10.5 * 60.0) as usize {
-            g.last_combat_t = g.stage_t;
-            g.step(DT);
-        }
-        assert_eq!(g.companion_heals, 1, "the 10 s cycle");
-        assert!((g.bodies[0].hp - 59.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn megans_heal_lands_visibly() {
-        // The companion-fix round (2026-11-19): the heal pops a
-        // "+9" over the hero in heal green — Saka's 「何もしてくれ
-        // てないかも」 was a feedback problem as much as a numbers
-        // one, so the landing is pinned as a drawn HUD text.
-        let mut g = companion_run("comp.megan");
-        for i in 0..MAX_CROWD {
-            g.crowd[i].parked = true;
-            g.bodies[CityAction::body_idx(i)].state = BodyState::Dead;
-        }
-        g.count_override = Some(0);
-        g.bodies[0].hp = 30.0;
-        for _ in 0..(3 * 60) {
-            g.last_combat_t = g.stage_t;
-            g.step(DT);
-            if g.companion_heals >= 1 {
-                break;
-            }
-        }
-        assert_eq!(g.companion_heals, 1, "the heal landed");
-        let f = g
-            .floats
-            .items
-            .iter()
-            .find(|f| f.text == "+9")
-            .expect("the +9 popup is queued");
-        assert_eq!(f.color, [110, 255, 170, 255], "heal green");
-        // ...and it reaches the HUD as a drawn text over the hero.
-        let list = g.hud(390, 844, false);
-        assert!(list.texts.iter().any(|t| t.text == "+9"), "the +9 is drawn");
-    }
-
-    #[test]
-    fn megan_never_heals_out_of_combat() {
-        // META-DESIGN §2.2's pin: disengaged and waiting — even at
-        // a boss anchor for two minutes — restores nothing. The
-        // field is emptied so nothing can stamp combat; the boss
-        // still rises at 90 s and waits at its anchor, unengaged.
-        let mut g = companion_run("comp.megan");
-        for i in 0..MAX_CROWD {
-            g.crowd[i].parked = true;
-            g.bodies[CityAction::body_idx(i)].state = BodyState::Dead;
-        }
-        g.count_override = Some(0);
-        g.bodies[0].hp = 50.0;
-        step_n(&mut g, 120 * 60);
-        assert_eq!(g.companion_heals, 0, "no combat, no heals");
-        assert_eq!(g.companion_casts, 0);
-        assert_eq!(g.bodies[0].hp, 50.0, "waiting restores nothing");
-    }
-
-    #[test]
-    fn megan_heals_when_the_fight_is_real() {
-        // One cop at grabbing range: his blows stamp the combat
-        // window on their own, the hero's HP falls under the
-        // trigger, and her heal lands inside a few seconds.
-        let mut g = companion_run("comp.megan");
-        let (hx, hz) = g.hero;
-        solo(&mut g, 0, hx + 1.0, hz);
-        g.count_override = Some(1);
-        g.bodies[0].hp = 60.0;
-        step_n(&mut g, 5 * 60);
-        assert!(g.companion_heals >= 1, "she healed in a real fight");
-    }
-
-    #[test]
-    fn nightshades_share_of_a_scripted_fight_stays_small() {
-        // META-DESIGN §2.7's guardrail, run as a real fight: the
-        // hero spams stage-1 swings and tap bolts at a training
-        // brute for 60 s while Nightshade casts on her cycle. Her
-        // bolts' damage must stay under 12% of the total dealt.
-        let mut g = companion_run("comp.nightshade");
-        assert_eq!(g.companion_idx, Some(COMP_NIGHTSHADE));
-        let (hx, hz) = g.hero;
-        solo(&mut g, 0, hx, hz - 1.2);
-        g.count_override = Some(1);
-        let bi = CityAction::body_idx(0);
-        g.bodies[bi].hp = 100_000.0;
-        g.bodies[bi].max_hp = 100_000.0;
-        g.bodies[0].hp = 100_000.0;
-        g.bodies[0].max_hp = 100_000.0;
-        g.face = std::f32::consts::PI; // the spawn facing, brute ahead
-        let mut bolt_at = 0.0f32;
-        for _ in 0..(60 * 60) {
-            // The training brute: pinned in the fan, never grabs —
-            // the hero's output is his table output, uninterrupted.
-            // The hero is pinned too: a swing's step-in lunges him
-            // forward, and an unpinned hero walks out of the fan
-            // and keeps swinging at the air behind the brute.
-            g.hero = (hx, hz);
-            g.bodies[0].x = hx;
-            g.bodies[0].z = hz;
-            g.crowd[0].cd_left = 999.0;
-            g.crowd[0].tele = None;
-            g.bodies[bi].x = hx;
-            g.bodies[bi].z = hz - 1.2;
-            g.bodies[bi].state = BodyState::Active;
-            if g.action == HeroAction::None {
-                g.start_cut(0);
-            }
-            if g.stage_t >= bolt_at {
-                g.shot_spell = g.spell;
-                g.release_bolt();
-                bolt_at = g.stage_t + 0.6;
-            }
-            g.step(DT);
-        }
-        let total = 100_000.0 - g.bodies[bi].hp;
-        assert!(total > 500.0, "the hero fought: {total:.0} damage");
-        assert!(
-            g.companion_bolts >= 15,
-            "she cast on her cycle: {} bolts",
-            g.companion_bolts
-        );
-        let hers = g.companion_bolts as f32 * CASTER_DAMAGE;
-        assert!(
-            hers / total < 0.12,
-            "her share {:.1}% of {total:.0} must stay under 12%",
-            100.0 * hers / total
-        );
-        // And her bolts paid no ult gauge on their own: the gauge
-        // holds only what the hero's own hits and kills bought —
-        // with no kills and her ~20 bolts, a paying Nightshade
-        // would show ~20 x ULT_GAIN_HIT extra. The hero's own
-        // swings/bolts make an exact figure unreadable, so the pin
-        // is structural instead: every bolt she fired is registered
-        // as hers while in flight (checked in the bolt step), and
-        // her damage number is the table's, flat.
-        assert_eq!(CASTER_DAMAGE, 7.0);
-    }
-
-    #[test]
-    fn leonards_aura_composes_after_passives() {
-        let mut g = companion_run("comp.leonard");
-        assert_eq!(g.companion_idx, Some(COMP_LEONARD));
-        // She stands at his shoulder: the aura holds, and both
-        // channels compose multiplicatively over the base.
-        step_n(&mut g, 2);
-        assert!(g.aura_on, "the hero stands in the ring");
-        assert!((g.speed_mult() - 1.08).abs() < 1e-6);
-        assert!((g.gauge_mult() - 1.15).abs() < 1e-6);
-        // A SPEED passive multiplies UNDER the aura, never instead
-        // of it: (1 + 2 x 5%) x 1.08.
-        g.passives[Passive::Speed.index()] = 2;
-        let want = (1.0 + 2.0 * SPEED_PER_LV) * 1.08;
-        assert!((g.speed_mult() - want).abs() < 1e-6, "{}", g.speed_mult());
-        // Walk her out of range: the channels close.
-        g.companion.x += AURA_RADIUS + 15.0;
-        step_n(&mut g, 2);
-        assert!(!g.aura_on);
-        assert!((g.speed_mult() - (1.0 + 2.0 * SPEED_PER_LV)).abs() < 1e-6);
-        assert!((g.gauge_mult() - 1.0).abs() < 1e-6);
-        // The ring rides the doc while Leonard is the companion.
-        g.build_doc();
-        assert!(
-            g.doc.points.iter().any(|c| c.id == "fx:aura-ring"),
-            "the gold ring is declared"
-        );
-    }
-
-    #[test]
-    fn companion_switches_keep_the_gpu_mesh_key() {
-        // The declaration set is a property of the kit, not of the
-        // save (META-DESIGN §2.1): all three companions are pinned
-        // by declare_walkers whichever one the run brings, so a
-        // switch — like a boss spawn — never moves the GPU key.
-        let mut keys = Vec::new();
-        for comp in ["comp.megan", "comp.leonard", "comp.nightshade"] {
-            let mut g = companion_kit(comp);
-            g.confirm();
-            g.build_doc();
-            if glb_ready(COMPANION_DEFS[COMP_MEGAN].glb) {
-                for def in COMPANION_DEFS {
-                    assert!(
-                        g.doc.declared_walkers.iter().any(|s| s == def.glb),
-                        "{} is declared with {comp} equipped",
-                        def.glb
-                    );
-                }
-            }
-            keys.push(g.doc.gpu_mesh_key());
-        }
-        assert_eq!(keys[0], keys[1], "Megan -> Leonard keeps the key");
-        assert_eq!(keys[1], keys[2], "Leonard -> Nightshade keeps the key");
-    }
-
-    #[test]
-    fn the_companion_follows_to_the_heros_shoulder() {
-        let mut g = companion_run("comp.megan");
-        // Fling her across the map: she closes to the anchor and
-        // rests inside the follower's dead zone.
-        for i in 0..MAX_CROWD {
-            g.crowd[i].parked = true;
-            g.bodies[CityAction::body_idx(i)].state = BodyState::Dead;
-        }
-        g.count_override = Some(0);
-        g.companion.x = g.hero.0 + 25.0;
-        g.companion.z = g.hero.1 + 25.0;
-        step_n(&mut g, 12 * 60);
-        let (ax, az) = g.companion.anchor(g.hero, g.face);
-        let d = (ax - g.companion.x).hypot(az - g.companion.z);
-        assert!(d <= 0.05 + 0.01, "resting at the anchor: {d:.2} m out");
-        // The walker rides the doc while she is equipped — with
-        // her bake mounted. Without it (a clean checkout) she
-        // simply does not render: there is no fallback prop.
-        g.build_doc();
-        if glb_ready(COMPANION_DEFS[COMP_MEGAN].glb) {
-            assert!(
-                g.doc.walkers.iter().any(|w| w.id == "walker:companion"),
-                "her walker is in the doc"
-            );
-        } else {
-            assert!(
-                g.doc.walkers.iter().all(|w| w.id != "walker:companion"),
-                "no bake mounted, no walker"
-            );
-        }
-    }
-
-    #[test]
-    fn the_companions_clip_phase_tracks_the_ground_she_covers() {
-        // The companion fix's evidence (2026-11-19): driven the
-        // hero's way, her run clock advances in proportion to the
-        // distance she actually covers (advance x stride ~
-        // distance — the Animator's rule with the hero's measured
-        // stride), and at rest she idles at the side-back anchor.
-        let mut g = companion_run("comp.megan");
-        for i in 0..MAX_CROWD {
-            g.crowd[i].parked = true;
-            g.bodies[CityAction::body_idx(i)].state = BodyState::Dead;
-        }
-        g.count_override = Some(0);
-        // The hero runs +Z for four seconds; she trails him.
-        g.keys = (0.0, 1.0);
-        let mut dist = 0.0f32;
-        let mut phase = 0.0f32;
-        let mut last_clock: Option<f32> = None;
-        let mut run_steps = 0usize;
-        for _ in 0..(4 * 60) {
-            let (px, pz) = (g.companion.x, g.companion.z);
-            g.step(DT);
-            dist += (g.companion.x - px).hypot(g.companion.z - pz);
-            if g.companion_anim.current() == "run" {
-                run_steps += 1;
-                if let Some(c) = &g.companion_anim.mixer.current {
-                    if c.name == "run" {
-                        if let Some(prev) = last_clock {
-                            if c.time >= prev {
-                                phase += c.time - prev;
-                            }
-                        }
-                        last_clock = Some(c.time);
-                    }
-                }
-            }
-            // While she runs, her clock's rate is her real speed
-            // over the shared stride — the hero's own rule.
-            if g.companion.speed > 3.2 {
-                let want = (g.companion.speed / 2.6).clamp(0.5, 2.5);
-                assert!(
-                    (g.companion_anim.mixer.time_scale - want).abs() < 0.05,
-                    "time_scale {} vs speed {}",
-                    g.companion_anim.mixer.time_scale,
-                    g.companion.speed
-                );
-            }
-        }
-        assert!(run_steps > 150, "she ran the follow: {run_steps} steps");
-        assert!(dist > 15.0, "she covered ground: {dist:.1} m");
-        let want_phase = dist / 2.6;
-        assert!(
-            (phase - want_phase).abs() / want_phase < 0.2,
-            "clip advance {phase:.2} s vs distance/stride {want_phase:.2} s"
-        );
-        // The hero stops; she settles and idles. The settle is a
-        // continuous decay, not a cut (the stop-motion guard,
-        // 2026-11-19): record her speed on every step of it.
-        g.keys = (0.0, 0.0);
-        let mut speeds = Vec::new();
-        for _ in 0..(3 * 60) {
-            g.step(DT);
-            speeds.push(g.companion.speed);
-        }
-        assert_eq!(g.companion.speed, 0.0, "at rest at the anchor");
-        for w in speeds.windows(2) {
-            assert!(
-                !(w[0] > 0.5 && w[1] == 0.0),
-                "a hard cut in the settle: {} -> {}",
-                w[0],
-                w[1]
-            );
-        }
-        let walk_steps = speeds.iter().filter(|&&s| s > 0.15 && s < 3.2).count();
-        assert!(
-            walk_steps >= 10,
-            "she eases through the walk band: {walk_steps} steps"
-        );
-        assert_eq!(g.companion_anim.current(), "idle");
-        let (ax, az) = g.companion.anchor(g.hero, g.face);
-        let d = (ax - g.companion.x).hypot(az - g.companion.z);
-        assert!(d <= 0.05 + 0.01, "resting at the anchor: {d:.2} m out");
-        // The anchor is behind him and off to a side — she no
-        // longer hides in his exact line.
-        let back = (ax - g.hero.0) * g.face.sin() + (az - g.hero.1) * g.face.cos();
-        assert!(back < 0.0, "the anchor is behind him: {back:.2}");
-        let side = (ax - g.hero.0) * g.face.cos() - (az - g.hero.1) * g.face.sin();
-        assert!(side.abs() > 0.5, "the anchor is off to a side: {side:.2}");
-    }
-
-    #[test]
-    fn the_companions_role_ring_rides_the_doc() {
-        // Megan's soft green and Nightshade's purple, at her feet
-        // (Leonard's gold is the aura ring, pinned by his test).
-        for (comp, color) in [
-            ("comp.megan", [110, 240, 130, 255]),
-            ("comp.nightshade", [200, 130, 255, 255]),
-        ] {
-            let mut g = companion_run(comp);
-            g.build_doc();
-            let ring = g
-                .doc
-                .points
-                .iter()
-                .find(|c| c.id == "fx:companion-ring")
-                .unwrap_or_else(|| panic!("{comp}'s ring is declared"));
-            assert_eq!(ring.color, color, "{comp}'s ring colour");
-            let (cx, cz) = (ring.positions[0][0], ring.positions[0][2]);
-            let d = (cx - g.companion.x).hypot(cz - g.companion.z);
-            assert!((d - 0.62).abs() < 0.01, "the ring is at her feet: {d}");
-        }
-    }
-
-    #[test]
-    fn the_catalog_buys_and_brings_companions() {
-        let mut g = saved_kit(
-            "{\"cleared\": 1, \"best_score\": [100, null, null], \
-             \"meta\": {\"v\": 1, \"coins\": 2000, \"lifetime\": 2000, \
-             \"owned\": [\"wep.standard\", \"comp.megan\"], \
-             \"equipped\": {\"weapon\": \"wep.standard\", \"companion\": \"comp.megan\"}, \
-             \"upgrades\": {}, \"loop\": 1, \"loop_sel\": 1}}",
-        );
-        g.confirm();
-        assert!(g.selecting);
-        // The stage cards name who walks with you.
-        let beat = g.hud(390, 844, false);
-        let beat_texts: Vec<&str> = beat.texts.iter().map(|t| t.text.as_str()).collect();
-        assert!(
-            beat_texts.iter().any(|t| t.contains("WITH MEGAN")),
-            "the cards carry the WITH line: {beat_texts:?}"
-        );
-        g.cataloging = true;
         let list = g.hud(390, 844, false);
         let texts: Vec<&str> = list.texts.iter().map(|t| t.text.as_str()).collect();
         for want in [
-            "COMPANIONS",
-            "MEGAN — HEALER",
-            "NIGHTSHADE — CASTER",
-            "WITH YOU",
+            "ARENA",
+            "DIFFICULTY 1",
+            "DIFFICULTY 2",
+            "DIFFICULTY 3",
+            "TAP A DIFFICULTY TO START",
+            "UPGRADES",
+            "COINS 0",
         ] {
             assert!(
                 texts.iter().any(|t| t.contains(want)),
@@ -25499,47 +25471,563 @@ mod tests {
         assert!(issues.is_empty(), "{issues:?}");
         let issues = crate::hud_lint::check(&g.hud(844, 390, false), 844, 390);
         assert!(issues.is_empty(), "landscape: {issues:?}");
-        // Buy Nightshade (1000): owning is not bringing.
-        let layout = catalog_layout(390.0, 844.0, &g.spec.meta);
-        let ns_idx = g
-            .spec
-            .meta
-            .catalog
-            .iter()
-            .position(|e| e.id == "comp.nightshade")
-            .unwrap();
-        let row = layout
-            .rows
-            .iter()
-            .find(|r| r.companion == Some(ns_idx))
-            .unwrap();
-        assert!(g.catalog_tap(row.rect[0] + 20.0, row.rect[1] + 10.0, 390.0, 844.0));
-        assert_eq!(g.meta.coins, 1000);
-        assert!(g.meta.owns("comp.nightshade"));
-        assert_eq!(g.meta.equipped_companion.as_deref(), Some("comp.megan"));
-        // A second tap brings her.
-        assert!(g.catalog_tap(row.rect[0] + 20.0, row.rect[1] + 10.0, 390.0, 844.0));
-        assert_eq!(
-            g.meta.equipped_companion.as_deref(),
-            Some("comp.nightshade")
+        // The state readout names the mode and the beat.
+        let v = g.state_value();
+        assert_eq!(v["arena"], json!(true));
+        assert_eq!(v["arena_picking"], json!(true));
+    }
+
+    #[test]
+    fn arena_run_keeps_the_standard_sword() {
+        // A save that equips the SWIFT sword (and, from the
+        // companion round, Nightshade — that data loads and is
+        // ignored since the 2026-11-24 removal): the campaign
+        // would start with the sword; the arena does not.
+        let mut g = arena_kit(
+            "{\"cleared\": 1, \"best_score\": [100, null, null], \
+             \"meta\": {\"v\": 1, \"coins\": 2000, \"lifetime\": 2000, \
+             \"owned\": [\"wep.standard\", \"wep.swift\", \"comp.megan\", \"comp.nightshade\"], \
+             \"equipped\": {\"weapon\": \"wep.swift\", \"companion\": \"comp.nightshade\"}, \
+             \"upgrades\": {}, \"loop\": 1, \"loop_sel\": 1}}",
         );
-        // Leonard costs 650 the wallet no longer has after a ★:
-        // drain it and the tap posts the notice instead.
-        g.meta.coins = 100;
-        let leo_idx = g
-            .spec
-            .meta
-            .catalog
-            .iter()
-            .position(|e| e.id == "comp.leonard")
-            .unwrap();
-        let row = layout
-            .rows
-            .iter()
-            .find(|r| r.companion == Some(leo_idx))
-            .unwrap();
-        assert!(g.catalog_tap(row.rect[0] + 20.0, row.rect[1] + 10.0, 390.0, 844.0));
-        assert!(!g.meta.owns("comp.leonard"));
-        assert!(g.catalog_notice > 0.0);
+        g.confirm();
+        g.pick_difficulty(1);
+        assert!(!g.arena_picking);
+        assert_eq!(g.weapon_idx, W_STANDARD);
+        // No missions, ever: the mission clock never runs in the
+        // arena, so no weapon card can ever pend. (Level-up cards
+        // still pend — the run's growth — and are picked as they
+        // come, so the two minutes really play.)
+        g.bodies[0].max_hp = 100_000.0;
+        g.bodies[0].hp = 100_000.0;
+        for _ in 0..60 * 120 {
+            if g.level_pending {
+                let pick = g.level_choices[0];
+                g.apply_choice(pick);
+            }
+            g.step(DT);
+        }
+        assert!(g.mission.is_none());
+        assert!(!g.weapon_pending);
+        assert_eq!(g.missions_done, 0);
+        assert_eq!(g.weapon_idx, W_STANDARD, "still the standard sword");
+    }
+
+    #[test]
+    fn arena_auto_melee_fights_without_a_single_press() {
+        let mut g = arena_kit("{}");
+        g.confirm();
+        g.pick_difficulty(0);
+        solo(&mut g, 0, 0.0, 4.5); // one cop, 1.5 m ahead
+        let mut saw_swing = false;
+        for _ in 0..60 * 8 {
+            if g.level_pending {
+                let pick = g.level_choices[0];
+                g.apply_choice(pick);
+            }
+            g.step(DT);
+            saw_swing |= g.action == HeroAction::Swing;
+        }
+        assert!(saw_swing, "the chain started on its own");
+        assert!(g.kills >= 1, "auto-melee kills (kills={})", g.kills);
+        let (_, fired, _) = g.buttons.counts(ActionId::Melee);
+        assert_eq!(fired, 0, "no melee press ever fired");
+    }
+
+    #[test]
+    fn arena_auto_melee_waits_for_a_target_in_range() {
+        let mut g = arena_kit("{}");
+        g.confirm();
+        g.pick_difficulty(0);
+        // Park the whole field: what revives comes back at the
+        // ring, metres out of reach, and closes slowly.
+        for i in 0..MAX_CROWD {
+            g.crowd[i].parked = true;
+            g.bodies[CityAction::body_idx(i)].state = BodyState::Dead;
+        }
+        step_n(&mut g, 60);
+        assert_eq!(g.action, HeroAction::None, "no target, no chain");
+        assert_eq!(g.kills, 0);
+    }
+
+    #[test]
+    fn arena_hero_moves_while_the_chain_swings() {
+        let mut g = arena_kit("{}");
+        g.confirm();
+        g.pick_difficulty(0);
+        solo(&mut g, 0, 0.0, 4.5);
+        // The stick held west the whole time: a campaign swing
+        // would root him; the arena keeps his feet his.
+        g.keys = (-1.0, 0.0);
+        let mut moved_in_swing = false;
+        let mut prev = g.hero;
+        for _ in 0..180 {
+            g.step(DT);
+            if g.action == HeroAction::Swing && (g.hero.0 - prev.0).abs() > 0.01 {
+                moved_in_swing = true;
+            }
+            prev = g.hero;
+        }
+        assert!(moved_in_swing, "the hero kites while the blade works");
+    }
+
+    #[test]
+    fn arena_charge_magic_stays_manual() {
+        let mut g = arena_kit("{}");
+        g.confirm();
+        g.pick_difficulty(0);
+        solo(&mut g, 0, 0.0, 4.5);
+        // A held MAGIC gathers its charge; the auto-melee waits
+        // while the player's hands are on the spell.
+        g.buttons.set_host(ActionId::Ranged, true);
+        step_n(&mut g, 10);
+        assert!(g.charging, "the charge ladder climbs as shipped");
+        assert_ne!(g.action, HeroAction::Swing, "no chain over a charge");
+        g.buttons.set_host(ActionId::Ranged, false);
+        let mut saw_shoot = false;
+        for _ in 0..90 {
+            g.step(DT);
+            saw_shoot |= g.action == HeroAction::Shoot;
+        }
+        assert!(saw_shoot, "the released charge fires its bolt");
+    }
+
+    #[test]
+    fn arena_difficulty_scales_the_field() {
+        let mut g1 = arena_kit("{}");
+        g1.confirm();
+        g1.pick_difficulty(0);
+        let mut g2 = arena_kit("{}");
+        g2.confirm();
+        g2.pick_difficulty(1);
+        let mut g3 = arena_kit("{}");
+        g3.confirm();
+        g3.pick_difficulty(2);
+        // Field counts at T0: the table's count_add on the tier's 24.
+        assert_eq!(g1.active(), 24 - 6);
+        assert_eq!(g2.active(), 24);
+        assert_eq!(g3.active(), 24 + 6);
+        // Crowd HP on the same slot (an ambient pack body, the
+        // same kind in all three kits): the difficulty's factor.
+        let base = g2.bodies[1].max_hp;
+        assert!((g1.bodies[1].max_hp / base - 0.85).abs() < 0.001);
+        assert!((g3.bodies[1].max_hp / base - 1.3).abs() < 0.001);
+        // Tier caps: with both boss gates down and the clocks run
+        // out, each difficulty tops out at its own tier.
+        for g in [&mut g1, &mut g2, &mut g3] {
+            g.boss_down = [true, true];
+            g.kills = 100_000;
+            g.stage_t = 100_000.0;
+        }
+        assert_eq!(g1.tier_target(), 3);
+        assert_eq!(g2.tier_target(), 4);
+        assert_eq!(g3.tier_target(), 5);
+    }
+
+    #[test]
+    fn arena_bosses_come_at_their_milestones_and_the_clear_pays_coins_only() {
+        let mut g = arena_kit("{}");
+        g.confirm();
+        g.pick_difficulty(0);
+        g.bodies[0].max_hp = 100_000.0;
+        g.bodies[0].hp = 100_000.0;
+        // One kill short of the first milestone: no boss.
+        g.kills = g.spec.arena.boss_kills[0] - 1;
+        step_n(&mut g, 10);
+        assert_eq!(g.boss.state, BossState::Idle);
+        // The milestone kill brings the Mutant — inside the fence,
+        // anchored where it entered.
+        g.kills += 1;
+        step_n(&mut g, 10);
+        assert!(g.boss_up(), "the milestone boss arrived");
+        let b = &g.bodies[BOSS_INDEX];
+        assert!(
+            b.x.abs() <= g.spec.arena.half && b.z.abs() <= g.spec.arena.half,
+            "the boss stands inside the arena: ({}, {})",
+            b.x,
+            b.z
+        );
+        assert_eq!(
+            g.boss_anchor,
+            (-13.0, -13.0),
+            "anchored at the arena corner, not the street spawn point"
+        );
+        kill_boss(&mut g, BOSS_MUTANT);
+        assert!(g.boss_down[0]);
+        // The second milestone brings the Hulk once the slot frees.
+        g.kills = g.spec.arena.boss_kills[1];
+        for _ in 0..900 {
+            if g.level_pending {
+                let pick = g.level_choices[0];
+                g.apply_choice(pick);
+            }
+            g.step(DT);
+            if g.boss_up() {
+                break;
+            }
+        }
+        assert!(g.boss_up(), "the second milestone boss arrived");
+        assert_eq!(g.boss.which, BOSS_HULK);
+        kill_boss(&mut g, BOSS_HULK);
+        assert!(g.boss_down[1]);
+        // The final boss falls: the run clears, the coins land —
+        // and the campaign hears nothing about it.
+        g.kills = g.spec.arena.boss_kills[2];
+        for _ in 0..900 {
+            if g.level_pending {
+                let pick = g.level_choices[0];
+                g.apply_choice(pick);
+            }
+            g.step(DT);
+            if g.boss_up() {
+                break;
+            }
+        }
+        assert!(g.boss_up(), "the final boss arrived");
+        assert_eq!(g.boss.which, BOSS_WARROK);
+        let coins0 = g.meta.coins;
+        kill_boss(&mut g, BOSS_WARROK);
+        assert!(g.stage_clear);
+        assert!(g.meta.coins > coins0, "the clear pays its coins");
+        assert_eq!(g.progress.cleared, 0, "but files no campaign clear");
+        assert!(g.progress.record(0).is_none(), "and no stage best");
+        assert_eq!(g.meta.loop_level, 1, "and no loop unlock");
+    }
+
+    #[test]
+    fn arena_bounds_hold_the_hero_inside_the_fence() {
+        let mut g = arena_kit("{}");
+        g.confirm();
+        g.pick_difficulty(0);
+        g.keys = (1.0, 1.0);
+        step_n(&mut g, 60 * 10);
+        let lim = g.spec.arena.half - g.spec.radius;
+        assert!(
+            g.hero.0 <= lim + 0.001 && g.hero.1 <= lim + 0.001,
+            "hero {:?} past the fence {lim}",
+            g.hero
+        );
+        assert!(
+            g.spec.arena.half < g.spec.half,
+            "the fence is the tighter one"
+        );
+    }
+
+    #[test]
+    fn arena_shop_sells_stat_upgrades_and_nothing_else() {
+        let mut g = arena_kit(
+            "{\"meta\": {\"v\": 1, \"coins\": 500, \"lifetime\": 500, \
+             \"owned\": [\"wep.standard\", \"comp.megan\"], \
+             \"equipped\": {\"weapon\": \"wep.standard\", \"companion\": \"comp.megan\"}, \
+             \"upgrades\": {}, \"loop\": 1, \"loop_sel\": 1}}",
+        );
+        g.confirm();
+        assert!(g.arena_picking);
+        // The beat's pill opens the shop, through the touch path.
+        let btn = catalog_button_rect(390.0, 844.0);
+        tap(&mut g, btn[0] + btn[2] / 2.0, btn[1] + btn[3] / 2.0);
+        assert!(g.arena_shop);
+        let list = g.hud(390, 844, false);
+        let texts: Vec<&str> = list.texts.iter().map(|t| t.text.as_str()).collect();
+        for want in ["UPGRADES", "ATK Lv 0/10", "HP Lv 0/10", "150", "BACK"] {
+            assert!(
+                texts.iter().any(|t| t.contains(want)),
+                "missing {want} in {texts:?}"
+            );
+        }
+        for banned in ["ARSENAL", "COMPANIONS", "MEGAN", "STANDARD"] {
+            assert!(
+                !texts.iter().any(|t| t.contains(banned)),
+                "the shop sells stats only, found {banned} in {texts:?}"
+            );
+        }
+        let issues = crate::hud_lint::check(&list, 390, 844);
+        assert!(issues.is_empty(), "{issues:?}");
+        let issues = crate::hud_lint::check(&g.hud(844, 390, false), 844, 390);
+        assert!(issues.is_empty(), "landscape: {issues:?}");
+        // Buy ATK 1 at its printed 150: the wallet and the level move.
+        let (rows, back) = arena_shop_layout(390.0, 844.0, g.upgrade_table.rows().len());
+        tap(&mut g, rows[0][0] + 20.0, rows[0][1] + 10.0);
+        assert_eq!(g.meta.coins, 350);
+        assert_eq!(g.meta.upgrades.level("atk"), 1);
+        // BACK closes the shop, back to the difficulty beat.
+        tap(&mut g, back[0] + back[2] / 2.0, back[1] + back[3] / 2.0);
+        assert!(!g.arena_shop);
+        assert!(g.arena_picking);
+        // And the bought level is real: the next run's hero carries
+        // the upgrade table's damage bonus.
+        g.pick_difficulty(0);
+        assert!((g.upgrade_bonus("damage") - 0.03).abs() < 1e-6);
+    }
+
+    // The FPS spike (fps round, 2026-11-24): a `?look=fps`
+    // session — an eye-level camera, a drag look, a hitscan
+    // blaster and four cop zombies on stage 1's streets. The
+    // campaign and arena tests above never set the flag, and
+    // these never unset it.
+
+    /// A kit loaded as an FPS session, confirmed onto its street.
+    fn fps_kit() -> CityAction {
+        let mut g = CityAction::from_json("{\"look\": \"fps\"}").unwrap();
+        g.confirm();
+        g
+    }
+
+    /// One pointer event on the phone-sized screen.
+    fn ptr(id: u32, x: f32, y: f32, phase: PointerPhase) -> PointerEvent {
+        PointerEvent {
+            id,
+            x,
+            y,
+            phase,
+            pressure: 1.0,
+        }
+    }
+
+    #[test]
+    fn fps_opens_on_its_street_with_four_zombies() {
+        let g = fps_kit();
+        assert!(g.fps);
+        assert!(!g.selecting);
+        let v = g.state_value();
+        assert_eq!(v["fps"], json!(true));
+        assert_eq!(v["fps_ammo"], json!(FPS_MAG));
+        let alive = (0..FPS_ZOMBIES)
+            .filter(|&i| g.bodies[CityAction::body_idx(i)].alive())
+            .count();
+        assert_eq!(alive, FPS_ZOMBIES);
+        // ...and nothing else on the field is standing.
+        let rest = (FPS_ZOMBIES..MAX_CROWD)
+            .filter(|&i| g.bodies[CityAction::body_idx(i)].alive())
+            .count();
+        assert_eq!(rest, 0);
+    }
+
+    #[test]
+    fn fps_drag_look_turns_the_view_and_clamps_the_pitch() {
+        let mut g = fps_kit();
+        let yaw0 = g.fps_yaw;
+        // A right-half drag: 100 px right, 40 px down.
+        g.touch_ev(ptr(3, 300.0, 400.0, PointerPhase::Begin), 390, 844);
+        g.touch_ev(ptr(3, 400.0, 440.0, PointerPhase::Move), 390, 844);
+        assert!((g.fps_yaw - (yaw0 - 100.0 * FPS_LOOK_SENS)).abs() < 1e-5);
+        assert!((g.fps_pitch - (-40.0 * FPS_LOOK_SENS)).abs() < 1e-5);
+        // A huge upward drag clamps at the pitch ceiling.
+        g.touch_ev(ptr(3, 400.0, -4000.0, PointerPhase::Move), 390, 844);
+        assert_eq!(g.fps_pitch, FPS_PITCH_MAX);
+        g.touch_ev(ptr(3, 400.0, -4000.0, PointerPhase::End), 390, 844);
+        // The stick's pointer never steers the view...
+        let yaw1 = g.fps_yaw;
+        g.touch_ev(ptr(4, 60.0, 700.0, PointerPhase::Begin), 390, 844);
+        g.touch_ev(ptr(4, 160.0, 700.0, PointerPhase::Move), 390, 844);
+        assert_eq!(g.fps_yaw, yaw1);
+        assert_eq!(g.finger_id, Some(4));
+        // ...and a look drag never lands the stick.
+        g.touch_ev(ptr(5, 300.0, 300.0, PointerPhase::Begin), 390, 844);
+        assert_eq!(g.finger_id, Some(4));
+        assert_eq!(g.fps_look_id, Some(5));
+    }
+
+    #[test]
+    fn fps_camera_is_the_eye_and_the_doc_hides_the_hero() {
+        let mut g = fps_kit();
+        let v = g.cam_view();
+        assert_eq!(v.eye, [g.hero.0, FPS_EYE_H, g.hero.1]);
+        assert_eq!(v.fov, FPS_FOV);
+        // Yaw pi, pitch 0: the target sits 8 m down -Z of the eye.
+        assert!((v.target[0] - v.eye[0]).abs() < 1e-4);
+        assert!((v.target[1] - v.eye[1]).abs() < 1e-4);
+        assert!((v.target[2] - (v.eye[2] - 8.0)).abs() < 1e-4);
+        g.build_doc();
+        assert_eq!(g.doc.cameras[0].name, "eye");
+        assert!(g.doc.walkers.iter().all(|wk| wk.name != "hero"));
+        // The gun rides the eye even unmounted (primitive stand-in).
+        // (The blaster's boot declaration rides the same doc as a
+        // mounted-model prop; unmounted here, so it is the staged
+        // build — not this test — that shows it resident.)
+        assert!(g.doc.props.iter().any(|p| p.id.contains("fps-gun")));
+    }
+
+    #[test]
+    fn fps_hitscan_kills_the_zombie_ahead_in_three_shots() {
+        let mut g = fps_kit();
+        solo(&mut g, 0, 0.0, 0.0);
+        g.fps_fire();
+        assert_eq!(g.fps_hits, 1);
+        assert_eq!(g.bodies[CityAction::body_idx(0)].hp, 20.0);
+        g.fps_fire();
+        g.fps_fire();
+        assert_eq!(g.fps_kills, 1);
+        assert_eq!(g.bodies[CityAction::body_idx(0)].state, BodyState::Dead);
+    }
+
+    #[test]
+    fn fps_hitscan_stops_at_a_building() {
+        let mut g = fps_kit();
+        // BLOCKS[6] stands at (-16, -4) with half extents
+        // (2.2, 2.2): hero north of it, zombie south of it, and
+        // the ray between them crosses the footprint.
+        stand_on(&mut g, -16.0, 4.0);
+        solo(&mut g, 0, -16.0, -8.0);
+        g.fps_fire();
+        assert_eq!(g.fps_shots, 1);
+        assert_eq!(g.fps_hits, 0);
+        assert_eq!(g.bodies[CityAction::body_idx(0)].hp, 30.0);
+    }
+
+    #[test]
+    fn fps_hitscan_takes_the_nearest_body() {
+        let mut g = fps_kit();
+        solo(&mut g, 0, 0.0, 2.0);
+        // A second zombie further down the same axis.
+        let bi = CityAction::body_idx(1);
+        g.crowd[1].parked = false;
+        g.write_kind(1, KIND_COP);
+        g.bodies[bi].revive(0.0, -2.0);
+        g.fps_fire();
+        assert_eq!(g.fps_hits, 1);
+        assert_eq!(g.bodies[CityAction::body_idx(0)].hp, 20.0);
+        assert_eq!(g.bodies[bi].hp, 30.0);
+    }
+
+    #[test]
+    fn fps_off_axis_shot_misses() {
+        let mut g = fps_kit();
+        solo(&mut g, 0, 0.0, 0.0);
+        g.fps_yaw += 0.3;
+        g.fps_fire();
+        assert_eq!(g.fps_hits, 0);
+        assert_eq!(g.bodies[CityAction::body_idx(0)].hp, 30.0);
+    }
+
+    #[test]
+    fn the_move_stick_matches_the_cross_title_layout() {
+        // The layout standard (docs/CONTROLS.md): this kit's
+        // stick size is data (spec.stick_px), so a test pins the
+        // data and the rest anchor to the shared slots instead
+        // of trusting them to stay aligned by hand.
+        use crate::game_core::stick::layout;
+        let g = CityAction::new(CityActionSpec::default());
+        let (w, h) = (390.0, 844.0);
+        assert_eq!(
+            g.spec.stick_px,
+            layout::STICK_RADIUS,
+            "the shipped stick size is the standard's"
+        );
+        assert_eq!(
+            g.stick_rest(w, h),
+            layout::move_rest(w, h),
+            "the resting hint waits in the MOVE slot"
+        );
+        assert_eq!(g.spec.stick_dead, layout::STICK_DEAD);
+    }
+
+    #[test]
+    fn the_move_stick_base_stays_pinned_under_an_off_centre_press() {
+        // The anchored amendment (Saka, 2026-11-27: 「土台固定」):
+        // a press that falls far from the anchor still pushes
+        // against the pinned base, and a drag never relocates
+        // it — in the main game and in the FPS spike alike.
+        let (w, h) = (390u32, 844u32);
+        let mut g = playing();
+        let anchor = g.stick_rest(w as f32, h as f32);
+        g.touch_ev(
+            PointerEvent {
+                id: 5,
+                x: 60.0,
+                y: 300.0,
+                phase: PointerPhase::Begin,
+                pressure: 1.0,
+            },
+            w,
+            h,
+        );
+        assert_eq!(g.finger_id, Some(5), "the field press claimed the stick");
+        assert_eq!(g.base, anchor, "the base is the pin, not the landing point");
+        g.touch_ev(
+            PointerEvent {
+                id: 5,
+                x: 200.0,
+                y: 500.0,
+                phase: PointerPhase::Move,
+                pressure: 1.0,
+            },
+            w,
+            h,
+        );
+        assert_eq!(g.base, anchor, "and the drag never relocates it");
+        g.touch_ev(
+            PointerEvent {
+                id: 5,
+                x: 200.0,
+                y: 500.0,
+                phase: PointerPhase::End,
+                pressure: 0.0,
+            },
+            w,
+            h,
+        );
+        // The FPS spike's stick: the same pinning.
+        let mut g = fps_kit();
+        g.touch_ev(ptr(6, 60.0, 300.0, PointerPhase::Begin), 390, 844);
+        assert_eq!(g.finger_id, Some(6));
+        assert_eq!(g.base, anchor, "the spike's base is pinned too");
+        g.touch_ev(ptr(6, 150.0, 480.0, PointerPhase::Move), 390, 844);
+        assert_eq!(g.base, anchor, "and stays pinned through the drag");
+        g.touch_ev(ptr(6, 150.0, 480.0, PointerPhase::End), 390, 844);
+    }
+
+    #[test]
+    fn fps_fire_disc_holds_the_trigger_and_the_magazine_cycles() {
+        let mut g = fps_kit();
+        solo(&mut g, 0, 0.0, 0.0);
+        let (fc, _) = g.fps_fire_layout(390.0, 844.0);
+        g.touch_ev(ptr(9, fc.0, fc.1, PointerPhase::Begin), 390, 844);
+        assert_eq!(g.fps_fire_id, Some(9));
+        // Held fire kills the zombie ahead, then keeps cycling:
+        // the magazine empties and the auto-reload refills it.
+        let mut saw_reload = false;
+        for _ in 0..60 * 4 {
+            g.step(DT);
+            if g.fps_reload_t > 0.0 {
+                saw_reload = true;
+            }
+            if g.fps_kills == 1 && saw_reload {
+                break;
+            }
+        }
+        assert_eq!(g.fps_kills, 1);
+        assert!(saw_reload, "an emptied magazine reloads itself");
+        g.touch_ev(ptr(9, fc.0, fc.1, PointerPhase::End), 390, 844);
+        assert_eq!(g.fps_fire_id, None);
+    }
+
+    #[test]
+    fn fps_stick_walks_the_hero_forward_in_view_space() {
+        let mut g = fps_kit();
+        // The pad pushed straight up (the keys stand in for it):
+        // the hero walks down -Z, the way he is looking.
+        g.keys = (0.0, -1.0);
+        step_n(&mut g, 30);
+        assert!(g.hero.1 < 6.0 - 1.5, "hero walked forward: {:?}", g.hero);
+        assert!(g.hero.0.abs() < 0.01);
+    }
+
+    #[test]
+    fn fps_hud_lints_clean_and_the_mode_off_doc_is_unchanged() {
+        let g = fps_kit();
+        let list = g.hud(390, 844, false);
+        let issues = crate::hud_lint::check(&list, 390, 844);
+        assert!(issues.is_empty(), "portrait: {issues:?}");
+        let issues = crate::hud_lint::check(&g.hud(844, 390, false), 844, 390);
+        assert!(issues.is_empty(), "landscape: {issues:?}");
+        let texts: Vec<&str> = list.texts.iter().map(|t| t.text.as_str()).collect();
+        assert!(texts.iter().any(|t| t.starts_with("AMMO")));
+        assert!(texts.iter().any(|t| t.starts_with("DOWN")));
+        // Mode off: the shipped game's camera keeps its name.
+        let mut plain = playing();
+        assert!(!plain.fps);
+        plain.build_doc();
+        assert_eq!(plain.doc.cameras[0].name, "chase");
     }
 }

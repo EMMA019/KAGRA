@@ -1,19 +1,112 @@
-//! A floating thumb stick any kit can use: where its base lands, how the base follows a thumb
-//! past the rim, the analog push with a dead zone, and its look (base, rim, a jelly neck and a
-//! soft knob). Discs and rings are rounded quads (the GPU draws the edge). The jelly neck is
-//! the hull of the base and the knob, filled one pixel row at a time with a part-covered quad
-//! at each row end, so nothing in it is drawn twice. First used by Moonlit Swarm.
+//! Thumb sticks any kit can use: the analog push with a dead zone, and the look (base, rim,
+//! a jelly neck and a soft knob). Discs and rings are rounded quads (the GPU draws the edge).
+//! The jelly neck is the hull of the base and the knob, filled one pixel row at a time with a
+//! part-covered quad at each row end, so nothing in it is drawn twice. First used by Moonlit
+//! Swarm.
+//!
+//! Two base behaviours live here. The cross-title standard's MOVE and CAMERA sticks are
+//! **anchored**: the base is pinned at the slot's rest centre for the whole touch
+//! ([`layout::move_base`] / [`layout::cam_base`]; Saka's amendment, 2026-11-27: 「土台固定」).
+//! The older **floating** behaviour — the base lands where the thumb falls ([`land`]) and
+//! follows it past the rim ([`follow`]) — remains for free-form sticks outside the standard
+//! (the survivor lineage and friends); it is no longer how a standard stick behaves.
 
 use crate::scene::{DrawList, Quad};
 
+/// The cross-title control layout: the slots every KAGRA title puts its
+/// controls in, so a player's muscle memory transfers between games
+/// (Saka's order, 2026-11-27: 「移動キーとカメラキー全ゲーム固定」).
+/// The canonical numbers are forest_fps_dark's twin-stick layout — the
+/// one Saka rated 「だいぶ良くなった」 — extracted here so kits read
+/// them from one place instead of re-typing them. The full standard
+/// (slots, claim regions, keyboard) is `docs/CONTROLS.md`; a kit that
+/// cannot call these functions (a data-driven stick size, say) must
+/// still match the values, and a test should pin that it does.
+pub mod layout {
+    /// HUD scale: 1.0 at a 400 px short side, floored at 0.8. Every
+    /// layout number below is in these scale units (`s`).
+    pub fn hud_scale(w: f32, h: f32) -> f32 {
+        (w.min(h) / 400.0).max(0.8)
+    }
+
+    /// Both sticks' radius — MOVE and CAMERA are the same size in
+    /// every title.
+    pub const STICK_RADIUS: f32 = 52.0;
+    /// The sticks' analog dead zone, as a fraction of the radius.
+    pub const STICK_DEAD: f32 = 0.12;
+    /// How far off the edges a landed stick base is kept. Only the
+    /// floating behaviour ([`crate::game_core::stick::land`]) uses
+    /// this now; the standard sticks' bases are pinned (below).
+    pub const LAND_MARGIN: f32 = 4.0;
+
+    /// MOVE: the move stick's rest centre, bottom-left — and, since
+    /// the 2026-11-27 amendment, its pinned base position: the base
+    /// sits here whether or not a thumb is down.
+    pub fn move_rest(w: f32, h: f32) -> (f32, f32) {
+        let s = hud_scale(w, h);
+        (74.0 * s, h - 108.0 * s)
+    }
+
+    /// CAMERA: the camera stick's rest centre, bottom-right — where
+    /// forest_fps's FIRE disc sat before the twin-stick rework. Like
+    /// MOVE's, this is also the pinned base position.
+    pub fn cam_rest(w: f32, h: f32) -> (f32, f32) {
+        let s = hud_scale(w, h);
+        (w - 84.0 * s, h - 118.0 * s)
+    }
+
+    /// MOVE's base while a thumb is down: the rest centre itself,
+    /// always. The bases are pinned (Saka's amendment, 2026-11-27:
+    /// 「土台固定」 — the floating base that landed under the thumb
+    /// is superseded for the standard sticks). A kit sets its base
+    /// from here when a press claims the stick and never moves it
+    /// for the life of the touch, wherever inside the claim region
+    /// the thumb fell; the knob still travels and clamps at the rim
+    /// ([`crate::game_core::stick::knob`]) and the analog push is
+    /// computed from this base ([`crate::game_core::stick::analog`]),
+    /// exactly as it was from a landed base.
+    pub fn move_base(w: f32, h: f32) -> (f32, f32) {
+        move_rest(w, h)
+    }
+
+    /// CAMERA's base while a thumb is down: the rest centre itself,
+    /// always — the twin of [`move_base`].
+    pub fn cam_base(w: f32, h: f32) -> (f32, f32) {
+        cam_rest(w, h)
+    }
+
+    /// ACTION: the main action disc (FIRE, JUMP, …), centre-bottom
+    /// between the sticks: (centre, radius).
+    pub fn action(w: f32, h: f32) -> ((f32, f32), f32) {
+        let s = hud_scale(w, h);
+        ((w * 0.5, h - 120.0 * s), 50.0 * s)
+    }
+
+    /// The gap between ACTION's rim and the SUB-ACTION control above
+    /// it (forest_fps_dark's reload chip floats this far over FIRE).
+    pub const ABOVE_ACTION_GAP: f32 = 10.0;
+
+    /// SUB-ACTION as a disc of radius `r`: directly above ACTION,
+    /// centred on ACTION's x, its near rim one [`ABOVE_ACTION_GAP`]
+    /// above ACTION's rim.
+    pub fn sub_action_disc(w: f32, h: f32, r: f32) -> (f32, f32) {
+        let s = hud_scale(w, h);
+        let ((ax, ay), ar) = action(w, h);
+        (ax, ay - ar - ABOVE_ACTION_GAP * s - r)
+    }
+}
+
 /// Where the base lands for a thumb at (`x`, `y`): there, but kept `rad + margin` off every edge.
+/// The floating behaviour, kept for free-form sticks outside the cross-title standard — the
+/// standard MOVE/CAMERA sticks pin their bases instead ([`layout::move_base`]).
 pub fn land(x: f32, y: f32, rad: f32, margin: f32, w: f32, h: f32) -> (f32, f32) {
     let m = rad + margin;
     (x.clamp(m, (w - m).max(m)), y.clamp(m, (h - m).max(m)))
 }
 
 /// The base after the thumb moved to `finger`: past the rim it is dragged along so the thumb
-/// sits on the rim (turning back is instant), inside it stays put.
+/// sits on the rim (turning back is instant), inside it stays put. The floating behaviour's
+/// other half — a pinned base never calls this.
 pub fn follow(base: (f32, f32), finger: (f32, f32), rad: f32) -> (f32, f32) {
     let (dx, dy) = (finger.0 - base.0, finger.1 - base.1);
     let d = dx.hypot(dy);
@@ -392,6 +485,49 @@ mod tests {
             .filter(|q| q.contains(x, y))
             .map(|q| q.color[3] as u32)
             .sum()
+    }
+
+    #[test]
+    fn the_layout_slots_are_forest_fps_darks_twin_stick_numbers() {
+        // The canonical layout at the reference phone size
+        // (390x844, s = 0.975): the numbers forest_fps_dark shipped
+        // and Saka approved, pinned so the standard cannot drift.
+        let (w, h) = (390.0, 844.0);
+        let s = layout::hud_scale(w, h);
+        assert!((s - 0.975).abs() < 1e-6);
+        assert_eq!(layout::move_rest(w, h), (74.0 * s, h - 108.0 * s));
+        assert_eq!(layout::cam_rest(w, h), (w - 84.0 * s, h - 118.0 * s));
+        assert_eq!(layout::action(w, h), ((w * 0.5, h - 120.0 * s), 50.0 * s));
+        // SUB-ACTION: centred on ACTION's x, one gap above its rim.
+        let ((ax, ay), ar) = layout::action(w, h);
+        let (sx, sy) = layout::sub_action_disc(w, h, 38.0 * s);
+        assert_eq!(sx, ax);
+        assert!((ay - ar - sy - 38.0 * s - layout::ABOVE_ACTION_GAP * s).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_standard_stick_bases_are_pinned_at_the_rest_centres() {
+        // The anchored amendment (Saka, 2026-11-27: 「土台固定」):
+        // a standard stick's base is its rest centre at every
+        // screen size — it is a function of the screen alone, so
+        // no touch, wherever it falls in the claim region and
+        // however far it drags, can relocate it. (The kits' own
+        // touch tests pin the behaviour end to end: a press off
+        // the anchor leaves the base on the anchor.)
+        for &(w, h) in &[
+            (390.0, 844.0),
+            (844.0, 390.0),
+            (500.0, 764.0),
+            (320.0, 568.0),
+        ] {
+            assert_eq!(layout::move_base(w, h), layout::move_rest(w, h));
+            assert_eq!(layout::cam_base(w, h), layout::cam_rest(w, h));
+            // And the pinned base is a real, on-screen point at
+            // the slot's own numbers, not a touch echo.
+            let s = layout::hud_scale(w, h);
+            assert_eq!(layout::move_base(w, h), (74.0 * s, h - 108.0 * s));
+            assert_eq!(layout::cam_base(w, h), (w - 84.0 * s, h - 118.0 * s));
+        }
     }
 
     #[test]

@@ -106,7 +106,12 @@ def test_preview_links_every_browser_genre(tmp_path: Path):
     # packed delivery (the Dusk Horde route) is the structural answer
     # when it tightens.
     assert len(staged) < 500
-    assert sum(p.stat().st_size for p in staged) < 80_000_000
+    # Byte budget: 80 MB until 2026-11-27, raised to 160 MB by the owner's
+    # decision the same day. This cap is a SELF-IMPOSED budget, not a
+    # platform limit — no phone browser or portal imposes 80 (or 160) MB.
+    # The real gates are decoded texture memory on the device GPU and
+    # load time; this number only keeps the preview bundle honest.
+    assert sum(p.stat().st_size for p in staged) < 160_000_000
 
 
 def test_root_publish_keeps_other_prs(tmp_path: Path):

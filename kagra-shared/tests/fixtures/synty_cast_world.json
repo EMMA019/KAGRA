@@ -1,0 +1,14 @@
+{
+  "game": {
+    "audio": {
+      "enabled": false
+    },
+    "cycle_secs": 5.0,
+    "id": "synty_cast",
+    "seed": 7,
+    "spin": 0.15,
+    "title": "Synty Cast"
+  },
+  "genre": "synty_cast",
+  "version": 1
+}

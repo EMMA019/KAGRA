@@ -1,0 +1,44 @@
+{
+  "game": {
+    "audio": {
+      "enabled": false
+    },
+    "balance": {
+      "air_accel": 20.0,
+      "buffer_secs": 0.12,
+      "cam_dist": 8.8,
+      "cam_fall_pull": 0.1,
+      "cam_follow_rate": 5.5,
+      "cam_height": 3.1,
+      "cam_look_ahead": 1.4,
+      "cam_look_height": 1.4,
+      "cam_orbit_rate": 0.009,
+      "cam_rise_rate": 2.5,
+      "coyote_secs": 0.1,
+      "fall_gravity_mult": 1.4,
+      "gravity": 24.0,
+      "ground_accel": 46.0,
+      "ground_snap": 0.14,
+      "height": 1.45,
+      "jump_cut_mult": 2.0,
+      "max_fall_speed": 18.0,
+      "radius": 0.34
+    },
+    "body": "Peasant_M",
+    "gravity_scale": 1.0,
+    "id": "sky_vista",
+    "jump_speed": 8.8,
+    "run_speed": 5.2,
+    "seed": 20261126,
+    "title": "Sky Vista"
+  },
+  "genre": "sky_vista",
+  "quality_tiers": {
+    "tiers": {
+      "safe": {
+        "bloom_scale": 1.0
+      }
+    }
+  },
+  "version": 1
+}

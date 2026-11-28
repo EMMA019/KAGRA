@@ -13,6 +13,7 @@
   "assets/audio/city_action/night_wind.mp3",
   "assets/audio/kenney-interface-sounds",
   "assets/models/swat_sword.glb",
+  "assets/models/kenney/blaster-kit/blaster-a.glb",
   "assets/models/poses/big_vegas_attack.glb",
   "assets/models/poses/big_vegas_die.glb",
   "assets/models/poses/big_vegas_fly.glb",
@@ -118,9 +119,6 @@
   "assets/models/boss_mutant.glb",
   "assets/models/boss_hulk.glb",
   "assets/models/boss_warrok.glb",
-  "assets/models/comp_megan.glb",
-  "assets/models/comp_leonard.glb",
-  "assets/models/comp_nightshade.glb",
   "assets/textures/city_action/magic_atlas.png"
  ],
  "page": {
@@ -135,7 +133,8 @@
    "look": [
     "harlem",
     "bg",
-    "companions"
+    "arena",
+    "fps"
    ]
   }
  }

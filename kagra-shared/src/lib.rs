@@ -21,6 +21,7 @@ pub mod collide;
 pub mod constraint;
 pub mod cook;
 pub mod crate_tower;
+pub mod creature_tamer;
 pub mod diamond_days;
 pub mod driving;
 pub mod engine_lab;
@@ -31,10 +32,14 @@ pub mod fish;
 pub mod fishcook;
 pub mod flow;
 pub mod font;
+pub mod forest_fps;
+pub mod forest_fps_dark;
+pub mod forest_obby;
 pub mod fps;
 pub mod game;
 pub mod game_core;
 pub mod game_spec;
+pub mod garden_demo;
 pub mod genre_session;
 pub mod gesture;
 pub mod gltf_load;
@@ -114,7 +119,9 @@ pub mod render;
 
 #[cfg(feature = "python")]
 pub mod py;
+pub mod sky_vista;
 pub mod station_escape;
+pub mod synty_cast;
 
 #[cfg(feature = "wasm")]
 pub mod wasm;

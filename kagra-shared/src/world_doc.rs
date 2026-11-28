@@ -255,6 +255,24 @@ pub struct WorldDoc {
     /// Fog end in meters. None = 220.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fog_end: Option<f32>,
+    /// Aerial-perspective fog: blend distance toward the procedural
+    /// atmosphere colour along the view ray instead of the flat sky
+    /// colour. None = off (legacy flat fog, every existing dump).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog_atmosphere: Option<bool>,
+    /// Height fog falloff in 1/m: fog density thins exponentially
+    /// with altitude, so ground fogs faster than canopy. None = off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog_height: Option<f32>,
+    /// Clear water: the water material renders in a blended pass
+    /// over the opaque scene with depth-based shore softening and
+    /// depth fade. None = off (legacy single-pass water).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water_clear: Option<bool>,
+    /// Water thickness (m) to full opacity for clear water.
+    /// None = 0.45.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water_fade: Option<f32>,
     /// Fat lines fade out between these view depths (start, end). None = no
     /// fade. Lines are not fogged by the mesh shader, so a long rail would
     /// otherwise end in a hard cut.
@@ -272,6 +290,123 @@ pub struct WorldDoc {
     /// the key. Not the CPU `Trail` quads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<FatLine>,
+    /// Wind-grass fields: instanced blades generated at compile time
+    /// from each field's declaration (see [`GrassField`]). Empty omits
+    /// the key and compiles to exactly the scene it always did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grass: Vec<GrassField>,
+}
+
+/// One declared wind-grass field. The kit declares WHERE grass grows
+/// and how it looks; `compile_scene` generates the blade instances
+/// deterministically from `seed`, so the field is resident from the
+/// first frame (no mid-run appearance) and identical on every frame
+/// and device. Density is in blades per square metre AT THE KIT'S
+/// FULL SET: a kit that thins by tier scales `density` before
+/// building the doc (the garden's prefix rule, applied to a rate
+/// instead of a count), so a thin tier is the same field, sparser.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GrassField {
+    /// Field centre, world space. `y` is the ground the roots sit on.
+    #[serde(default)]
+    pub center: [f32; 3],
+    /// Footprint in metres, `[x, z]`.
+    #[serde(default)]
+    pub size: [f32; 2],
+    /// Blades per square metre at the full set.
+    #[serde(default)]
+    pub density: f32,
+    /// Blade height range in metres, `[min, max]`.
+    #[serde(default = "default_blade_height")]
+    pub height: [f32; 2],
+    /// Blade width in metres (before per-blade variation).
+    #[serde(default = "default_blade_width")]
+    pub width: f32,
+    /// Tip colour, sRGB `[r, g, b]` 0..255. The blade geometry darkens
+    /// toward the root; each blade's tint varies around this.
+    #[serde(default = "default_blade_color")]
+    pub color: [u32; 3],
+    /// Second tip colour for a two-tint meadow (dry straw standing in
+    /// green, say). Only read when `mix` > 0.
+    #[serde(default = "default_blade_color")]
+    pub color2: [u32; 3],
+    /// Share of blades (0..=1) that wear `color2` instead of `color`,
+    /// picked per blade from the field's own stream. The default 0 is
+    /// a single-tint field, compiled exactly as before this knob
+    /// existed: the pick is not drawn at all, so the placement stream
+    /// — and the meadow it grows — is bit-identical.
+    #[serde(default)]
+    pub mix: f32,
+    /// Wind sway amplitude in metres at a blade tip. The scene's
+    /// amplitude is the largest field's; 0 everywhere = still air.
+    #[serde(default)]
+    pub sway: f32,
+    /// Placement seed. Different fields want different streams so
+    /// their patterns never correlate.
+    #[serde(default)]
+    pub seed: u32,
+    /// Exclusion rectangles in world XZ, `[x0, z0, x1, z1]`: no roots
+    /// inside (paths, streams, footprints). Resampled, never thinned:
+    /// a blade that lands in a rect is re-rolled, so the field keeps
+    /// its declared density outside the rects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub avoid: Vec<[f32; 4]>,
+}
+
+impl Default for GrassField {
+    fn default() -> Self {
+        Self {
+            center: [0.0; 3],
+            size: [0.0; 2],
+            density: 0.0,
+            height: default_blade_height(),
+            width: default_blade_width(),
+            color: default_blade_color(),
+            color2: default_blade_color(),
+            mix: 0.0,
+            sway: 0.0,
+            seed: 0,
+            avoid: Vec::new(),
+        }
+    }
+}
+
+/// Tiny deterministic placement stream for grass fields (xorshift64*).
+/// Self-contained on purpose: a field's meadow must not depend on any
+/// other system's RNG consumption order.
+struct GrassRng(u64);
+
+impl GrassRng {
+    fn new(seed: u32) -> Self {
+        Self((seed as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// Uniform in `[lo, hi)`.
+    fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        let u = (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
+        lo + (hi - lo) * u
+    }
+}
+
+fn default_blade_height() -> [f32; 2] {
+    [0.28, 0.5]
+}
+
+fn default_blade_width() -> f32 {
+    0.055
+}
+
+fn default_blade_color() -> [u32; 3] {
+    [96, 148, 70]
 }
 
 /// Generic countdown. Dump-visible: a fishing dump shows `cast` counting down,
@@ -448,6 +583,12 @@ pub struct WorldProp {
     /// PNG path or the same presets. B channel replaces the metallic scalar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metalness_map: Option<String>,
+    /// PNG path. Tangent-space normal map for a textured primitive prop
+    /// (box / cylinder / plane / quad), sampled with the albedo's UVs.
+    /// None = the geometric normal only; props that never set it compile
+    /// to exactly the mesh they always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_map: Option<String>,
     /// PNG path or `preset:core`. Multiplies the emissive color. Strength is `emissive`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emissive_map: Option<String>,
@@ -479,6 +620,11 @@ pub struct WorldProp {
     /// None = `[1, 1]`. Wood floors dump `[8, 6]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uv_scale: Option<[f32; 2]>,
+    /// Opt-in: this prop's textured mesh alpha-tests its shadow, so a
+    /// leaf card casts leaf-shaped shadows (dappled light) instead of
+    /// a solid quad. Default false keeps the historical solid shadow.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shadow_alpha: bool,
     /// Rapier body kind: `static` / `dynamic` / `kinematic`.
     /// None = `is_static` (true → static, false → dynamic).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1621,13 +1767,49 @@ impl WorldDoc {
             let veg = is_vegetation_prop(prop);
             let cheap = veg && camera.eye.distance(pos) > lod_r;
             if cheap {
-                let h = scale.y.abs().max(scale.x.abs()).max(0.4);
+                // A textured prop billboards at its model's real
+                // silhouette size (bounds x prop scale); a primitive
+                // keeps the unit-scale card. The colour folds the
+                // tint over a foliage albedo (see billboard_color).
+                let bounds = prop
+                    .gltf
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .and_then(gltf_spec_bounds);
+                let (w, h, y0) = match bounds {
+                    Some(bnd) => {
+                        let size = bnd.max - bnd.min;
+                        let mut w = (size.x.abs() * scale.x.abs())
+                            .max(size.z.abs() * scale.z.abs())
+                            .max(0.35);
+                        let mut h = (size.y.abs() * scale.y.abs()).max(0.4);
+                        // Cap the card at 12 m a side (LOOKS dream
+                        // loop, iteration 2): at true size the far
+                        // forest merged into one flat green wall;
+                        // capped, the cards stay tree-proportioned
+                        // silhouettes with sky between them.
+                        let over = (w.max(h) / 12.0).max(1.0);
+                        w /= over;
+                        h /= over;
+                        (
+                            w,
+                            h,
+                            // The quad is centre-anchored: lift it so
+                            // the card spans the model's [min, max].
+                            (bnd.min.y + size.y * 0.5) * scale.y / over,
+                        )
+                    }
+                    None => {
+                        let h = scale.y.abs().max(scale.x.abs()).max(0.4);
+                        (h * 0.7, h, 0.0)
+                    }
+                };
                 let billboard = Mat4::from_scale_rotation_translation(
-                    Vec3::new(h * 0.7, h, 1.0),
+                    Vec3::new(w, h, 1.0),
                     Quat::from_rotation_y(billboard_yaw(camera.eye, pos)),
-                    pos,
+                    Vec3::new(pos.x, pos.y + y0, pos.z),
                 );
-                b.push_material(MESH_QUAD, billboard, color_u8(prop.color), mat);
+                b.push_material(MESH_QUAD, billboard, billboard_color(prop), mat);
                 continue;
             }
             if let Some(radius) = prop_lod {
@@ -1684,6 +1866,7 @@ impl WorldDoc {
             b.push_instance(mesh, inst);
         }
 
+        self.push_grass(&mut b);
         self.push_vista(&mut b, &camera);
 
         let mut seen = std::collections::HashSet::new();
@@ -1807,6 +1990,11 @@ impl WorldDoc {
             fog_color: sky,
             fog_start: self.fog_start.unwrap_or(48.0),
             fog_end: self.fog_end.unwrap_or(220.0),
+            fog_atmosphere: self.fog_atmosphere.unwrap_or(false),
+            fog_height: self.fog_height.unwrap_or(0.0).max(0.0),
+            water_clear: self.water_clear.unwrap_or(false),
+            water_fade: self.water_fade.unwrap_or(0.45).max(0.05),
+            grass_sway: self.grass_sway(),
             line_fade: self.line_fade.unwrap_or([0.0, 0.0]),
             ibl: self.ibl.unwrap_or(0.35),
             exposure: self.exposure.unwrap_or(1.0),
@@ -2072,6 +2260,7 @@ impl WorldDoc {
             let mesh = match &slot {
                 GltfSlot::Rest(spec) => gltf_mesh_for(spec).map(|mut mesh| {
                     self.attach_surface_maps(&mut mesh, spec);
+                    self.attach_shadow_alpha(&mut mesh, spec);
                     if let Some(l) = &self.mesh_lod {
                         if l.models.iter().any(|m| spec.contains(m.as_str())) {
                             decimate_mesh(&mut mesh, l.keep);
@@ -2140,9 +2329,215 @@ impl WorldDoc {
                 out.push((MeshId(base + i as u32), mesh));
             }
         }
+        if !self.grass.is_empty() {
+            let mut blade = primitives::grass_blade_mesh();
+            blade.double_sided = true;
+            blade.alpha_cut = -1.0;
+            out.push((self.grass_mesh_id(), blade));
+        }
         out
     }
 
+    /// The one blade mesh every grass field instances. It sits after
+    /// the glTF slots, the textured props and the toon primitives, so
+    /// a doc without grass fields numbers its meshes exactly as it
+    /// always did (and keeps its `gpu_mesh_key`).
+    fn grass_mesh_id(&self) -> MeshId {
+        let toon = if self.has_toon() {
+            self.toon_meshes().len() as u32
+        } else {
+            0
+        };
+        MeshId(self.toon_base() + toon)
+    }
+
+    /// The scene's wind sway amplitude: the strongest field's. One
+    /// wind per scene — fields differ by phase (their roots sit in
+    /// different places), not by strength.
+    fn grass_sway(&self) -> f32 {
+        self.grass
+            .iter()
+            .map(|f| f.sway.max(0.0))
+            .fold(0.0, f32::max)
+    }
+
+    /// Generate every declared field's blade instances into one batch.
+    /// Deterministic per field seed: the same doc compiles to the same
+    /// meadow on every frame, so nothing pops and nothing re-rolls.
+    fn push_grass(&self, b: &mut SceneBuilder) {
+        if self.grass.is_empty() {
+            return;
+        }
+        let mesh = self.grass_mesh_id();
+        let (key, insts) = grass_instances(&self.grass);
+        b.push_instances(mesh, &insts, key);
+    }
+}
+
+/// FNV-1a over every field parameter a generated blade can depend on.
+/// Two field tables with the same key generate the same meadow; any
+/// parameter change — a tier's density scale included — changes the
+/// key. The key doubles as the grass batch's `Batch::cache_key`, so
+/// it must never be 0 (0 is the renderer's "dynamic" value).
+pub fn grass_table_key(fields: &[GrassField]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        for &byte in bytes {
+            h ^= byte as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    mix(&(fields.len() as u64).to_le_bytes());
+    for f in fields {
+        for v in f.center {
+            mix(&v.to_bits().to_le_bytes());
+        }
+        for v in f.size {
+            mix(&v.to_bits().to_le_bytes());
+        }
+        mix(&f.density.to_bits().to_le_bytes());
+        for v in f.height {
+            mix(&v.to_bits().to_le_bytes());
+        }
+        mix(&f.width.to_bits().to_le_bytes());
+        for c in f.color {
+            mix(&c.to_le_bytes());
+        }
+        for c in f.color2 {
+            mix(&c.to_le_bytes());
+        }
+        mix(&f.mix.to_bits().to_le_bytes());
+        mix(&f.sway.to_bits().to_le_bytes());
+        mix(&f.seed.to_le_bytes());
+        mix(&(f.avoid.len() as u64).to_le_bytes());
+        for r in &f.avoid {
+            for v in r {
+                mix(&v.to_bits().to_le_bytes());
+            }
+        }
+    }
+    if h == 0 {
+        1
+    } else {
+        h
+    }
+}
+
+thread_local! {
+    /// The generated meadow per field table, kept across frames.
+    /// Kits rebuild their doc every frame by design, and generation
+    /// is a pure function of the field table (G7): without this cache
+    /// `compile_scene` re-rolled every blade — RNG, quaternion, matrix
+    /// — on every frame, and that regeneration, not the GPU, was the
+    /// density wall G5 and G6 both measured (65 blades/m² on a PC
+    /// whose GPU sat at 2 of 12 GB). A handful of tables are live at
+    /// once (one per tier per title); the map clears rather than
+    /// grows past a small cap.
+    static GRASS_INSTANCE_CACHE: std::cell::RefCell<
+        std::collections::HashMap<u64, std::sync::Arc<Vec<Instance>>>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The blade instances for a field table: generated once, then the
+/// cached `Arc` is handed back on every later compile of the same
+/// table. The batch's cache key rides along (see `grass_table_key`).
+fn grass_instances(fields: &[GrassField]) -> (u64, std::sync::Arc<Vec<Instance>>) {
+    let key = grass_table_key(fields);
+    if let Some(hit) = GRASS_INSTANCE_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return (key, hit);
+    }
+    let gen = std::sync::Arc::new(generate_grass_instances(fields));
+    GRASS_INSTANCE_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= 16 {
+            c.clear();
+        }
+        c.insert(key, gen.clone());
+    });
+    (key, gen)
+}
+
+/// Roll one field table's meadow. Pure: same table, same instances,
+/// on every call and every device — which is exactly what makes the
+/// cache above (and the renderer's conversion cache behind it)
+/// sound.
+fn generate_grass_instances(fields: &[GrassField]) -> Vec<Instance> {
+    let mut out = Vec::new();
+    for f in fields {
+        let area = f.size[0].abs() * f.size[1].abs();
+        let count = (f.density.max(0.0) * area) as usize;
+        if count == 0 {
+            continue;
+        }
+        let mut rng = GrassRng::new(f.seed);
+        let (hx, hz) = (f.size[0].abs() * 0.5, f.size[1].abs() * 0.5);
+        let (h0, h1) = (f.height[0].min(f.height[1]), f.height[0].max(f.height[1]));
+        let mut placed = 0usize;
+        let mut guard = 0usize;
+        while placed < count && guard < count * 8 {
+            guard += 1;
+            let x = f.center[0] + rng.range(-hx, hx);
+            let z = f.center[2] + rng.range(-hz, hz);
+            if f.avoid
+                .iter()
+                .any(|r| x >= r[0] && z >= r[1] && x <= r[2] && z <= r[3])
+            {
+                continue;
+            }
+            let yaw = rng.range(0.0, std::f32::consts::TAU);
+            let w = f.width * rng.range(0.75, 1.3);
+            let h = rng.range(h0, h1);
+            // Tint: the field colour, breathed per blade so the
+            // field reads as many plants, not one extruded sheet.
+            // A two-tint field first picks which colour this
+            // blade wears; the pick is drawn ONLY when a mix is
+            // declared, so a single-tint field's stream — and
+            // therefore its meadow — stays bit-identical.
+            let base = if f.mix > 0.0 && rng.range(0.0, 1.0) < f.mix {
+                f.color2
+            } else {
+                f.color
+            };
+            let tone = rng.range(0.78, 1.12);
+            let warm = rng.range(0.94, 1.06);
+            let tint = [
+                (base[0] as f32 * tone * warm).clamp(0.0, 255.0) as u8,
+                (base[1] as f32 * tone).clamp(0.0, 255.0) as u8,
+                (base[2] as f32 * tone / warm).clamp(0.0, 255.0) as u8,
+                255,
+            ];
+            // Lean (G7): two draws AFTER every pre-G7 draw, so a
+            // blade's root, size and tint are the very numbers the
+            // old stream produced — only its posture is new. The
+            // pitch leans along the blade's own arc direction
+            // (local +Z, where the geometry already curves), the
+            // roll tips it sideways; both vary per blade, which is
+            // what breaks the old field's uniform standing-to-
+            // attention read.
+            let lean = rng.range(-0.20, 0.32);
+            let roll = rng.range(-0.14, 0.14);
+            let rot = Quat::from_rotation_y(yaw)
+                * Quat::from_rotation_x(lean)
+                * Quat::from_rotation_z(roll);
+            let model = Mat4::from_scale_rotation_translation(
+                Vec3::new(w, h, w),
+                rot,
+                Vec3::new(x, f.center[1], z),
+            );
+            out.push(Instance::with_pbr(
+                model,
+                tint,
+                Material::GrassBlade,
+                0.0,
+                0.9,
+            ));
+            placed += 1;
+        }
+    }
+    out
+}
+
+impl WorldDoc {
     /// Does any shown prop ask for cel shading?
     pub fn has_toon(&self) -> bool {
         self.props.iter().any(|p| p.enabled && p.toon)
@@ -2258,6 +2653,12 @@ impl WorldDoc {
         if self.has_toon() {
             let (w, t) = self.toon_style();
             parts.push(format!("toon:{w}:{t}"));
+        }
+        if !self.grass.is_empty() {
+            // Field COUNT only: density and sway are per-frame data,
+            // and a tier change that re-keyed the mesh set would
+            // re-upload every mesh in the scene for a rate change.
+            parts.push(format!("grass:{}", self.grass.len()));
         }
         parts.push(format!("lod:{}", self.vegetation_lod_cells()));
         if let Some(l) = &self.mesh_lod {
@@ -2409,6 +2810,24 @@ impl WorldDoc {
             return;
         };
         apply_surface_maps(mesh, prop);
+    }
+
+    /// The GLB counterpart of the textured-prop flag: when any
+    /// enabled prop riding this glTF spec opted into alpha-tested
+    /// shadows, the loaded mesh casts them. `mesh_from_glb` itself
+    /// never opts in (its stock is shared by every kit), so the
+    /// opt-in lives here, on the doc that owns the props — a kit
+    /// flags the props whose foliage cards should cast leaf-shaped
+    /// shadows and the flag lands on the one compiled mesh for
+    /// that spec. Unflagged specs compile bit-identically.
+    fn attach_shadow_alpha(&self, mesh: &mut MeshData, spec: &str) {
+        if self
+            .props
+            .iter()
+            .any(|p| p.enabled && p.shadow_alpha && prop_gltf_spec(p) == Some(spec))
+        {
+            mesh.shadow_alpha = true;
+        }
     }
 
     fn texture_mesh_ids(&self) -> HashMap<String, MeshId> {
@@ -2782,6 +3201,7 @@ fn prop_has_maps(prop: &WorldProp) -> bool {
     map_spec(&prop.roughness_map).is_some()
         || map_spec(&prop.metalness_map).is_some()
         || map_spec(&prop.emissive_map).is_some()
+        || map_spec(&prop.normal_map).is_some()
 }
 
 /// A prop `texture` of `image2d:<id>`: a picture the kit registered or baked at run time
@@ -2852,12 +3272,14 @@ fn texture_slot_key(prop: &WorldProp) -> String {
         _ => "box",
     };
     format!(
-        "{shape}|{}|{:?}|{}|{}|{}",
+        "{shape}|{}|{:?}|{}|{}|{}|{}|{}",
         prop_texture_path(prop).unwrap_or(""),
         prop.uv_scale,
         prop.roughness_map.as_deref().unwrap_or(""),
         prop.metalness_map.as_deref().unwrap_or(""),
         prop.emissive_map.as_deref().unwrap_or(""),
+        prop.normal_map.as_deref().unwrap_or(""),
+        prop.shadow_alpha,
     )
 }
 
@@ -2875,6 +3297,7 @@ fn textured_prop_mesh(prop: &WorldProp) -> Option<MeshData> {
     if let Some(albedo) = albedo {
         mesh.albedo = Some(tile_albedo(albedo, prop.uv_scale));
     }
+    mesh.shadow_alpha = prop.shadow_alpha;
     apply_surface_maps(&mut mesh, prop);
     Some(mesh)
 }
@@ -2884,6 +3307,9 @@ fn apply_surface_maps(mesh: &mut MeshData, prop: &WorldProp) {
         mesh.orm_rough = orm.rough;
         mesh.orm_metal = orm.metal;
         mesh.orm = Some(orm.image);
+    }
+    if let Some(spec) = map_spec(&prop.normal_map) {
+        mesh.normal = load_surface_image(spec);
     }
     if let Some(spec) = map_spec(&prop.emissive_map) {
         mesh.emissive_map = load_surface_image(spec);
@@ -3809,6 +4235,75 @@ fn color_u8(rgb: Option<[u32; 3]>) -> [u8; 4] {
     }
 }
 
+/// True when the prop's surface comes from an image (a glTF model or a
+/// texture path), so its `color` is a tint multiplied over that image
+/// rather than the surface colour itself.
+fn prop_is_textured(prop: &WorldProp) -> bool {
+    prop.gltf
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty())
+        || prop
+            .texture
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty())
+}
+
+/// The colour a vegetation billboard quad draws for `prop`. A textured
+/// prop's `color` is a tint (forest_fps_dark's scatter carries the pale
+/// moonlight tint [168, 186, 214]); drawn flat it read as a white board
+/// floating in the scene — the FPS night forest's "white boxes". Fold
+/// the tint over a mid foliage albedo so the distant silhouette keeps
+/// the tint's hue at vegetation brightness. Untextured (primitive)
+/// props carry their surface colour already and pass through.
+fn billboard_color(prop: &WorldProp) -> [u8; 4] {
+    let c = color_u8(prop.color);
+    if !prop_is_textured(prop) {
+        return c;
+    }
+    const FOLIAGE: [u16; 3] = [74, 96, 52];
+    [
+        (c[0] as u16 * FOLIAGE[0] / 255) as u8,
+        (c[1] as u16 * FOLIAGE[1] / 255) as u8,
+        (c[2] as u16 * FOLIAGE[2] / 255) as u8,
+        c[3],
+    ]
+}
+
+/// Local-space bounds of a glTF spec's static mesh, cached per spec
+/// (a miss is cached too: an unparseable spec keeps the scale-based
+/// billboard size). Used to size vegetation billboards by the model's
+/// real silhouette instead of the prop's unit scale — a fir's prop
+/// scale is 2.2 while the model stands 18.5 m tall, so the old quad
+/// shrank a 41 m tree to a 2.2 m card.
+fn gltf_spec_bounds(spec: &str) -> Option<crate::scene3d::Aabb> {
+    thread_local! {
+        static CACHE: std::cell::RefCell<Vec<(String, Option<crate::scene3d::Aabb>)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    if let Some(hit) = CACHE.with(|c| c.borrow().iter().find(|(k, _)| k == spec).map(|(_, v)| *v)) {
+        return hit;
+    }
+    let bounds = crate::assets::resolve_asset(spec)
+        .and_then(|file| crate::assets::read_bytes(&file).ok())
+        .and_then(|bytes| crate::gltf_load::mesh_from_glb(&bytes).ok())
+        .and_then(|mesh| {
+            let mut min = Vec3::splat(f32::INFINITY);
+            let mut max = Vec3::splat(f32::NEG_INFINITY);
+            for v in &mesh.vertices {
+                let p = Vec3::from_array(v.pos);
+                min = min.min(p);
+                max = max.max(p);
+            }
+            (min.x.is_finite() && max.x > min.x).then_some(crate::scene3d::Aabb { min, max })
+        });
+    CACHE.with(|c| {
+        c.borrow_mut().push((spec.to_string(), bounds));
+    });
+    bounds
+}
+
 /// Primitive meshes that `compile_scene` refers to by `MeshId` (includes sprite/quad).
 pub fn compile_meshes() -> Vec<(MeshId, crate::scene3d::MeshData)> {
     vec![
@@ -4195,6 +4690,49 @@ mod tests {
                 .iter()
                 .any(|(id, m)| id.0 >= MESH_GLTF_BASE && m.albedo.is_some()),
             "multi-prim village glb and kaykit character must compile with albedo"
+        );
+    }
+
+    #[test]
+    fn gltf_prop_shadow_alpha_flag_reaches_the_compiled_mesh() {
+        // The kit-side opt-in for alpha-tested shadows on GLB
+        // props: `mesh_from_glb` never opts in, so the flag must
+        // land on the compiled mesh here, in compile_meshes, for
+        // exactly the specs whose props ask for it.
+        let doc_with = |extra: &str| {
+            WorldDoc::from_json(&format!(
+                r#"{{
+                    "version": 1,
+                    "ground": false,
+                    "props": [
+                        {{"id":"p:fern","type":"prop","name":"fern","gltf":"assets/models/forest_fps/kk_bush1.glb","position":[0,0,0]{extra}}}
+                    ]
+                }}"#
+            ))
+            .unwrap()
+        };
+        let gltf_mesh = |doc: &WorldDoc| {
+            doc.compile_meshes()
+                .into_iter()
+                .find(|(id, _)| id.0 >= MESH_GLTF_BASE)
+                .map(|(_, m)| m)
+                .expect("the glb prop compiles to a gltf slot mesh")
+        };
+        let flagged = gltf_mesh(&doc_with(r#","shadow_alpha":true"#));
+        assert!(
+            flagged.shadow_alpha,
+            "a flagged gltf prop's mesh must alpha-test its shadow"
+        );
+        assert!(flagged.albedo.is_some(), "the real glb loaded");
+        let plain = gltf_mesh(&doc_with(""));
+        assert!(
+            !plain.shadow_alpha,
+            "an unflagged gltf prop keeps the historical solid shadow"
+        );
+        let disabled = gltf_mesh(&doc_with(r#","shadow_alpha":true,"enabled":false"#));
+        assert!(
+            !disabled.shadow_alpha,
+            "a disabled prop must not flag the shared mesh"
         );
     }
 
@@ -4764,6 +5302,36 @@ mod tests {
             right_b < 20,
             "split right should be dielectric, B={right_b}"
         );
+    }
+
+    #[test]
+    fn normal_map_reaches_a_textured_primitives_mesh() {
+        // G4: the opt-in `normal_map` prop field rides the same surface
+        // plumbing as the ORM maps. (A preset spec stands in for a PNG
+        // path here — load_surface_image resolves both; the point is
+        // the field-to-mesh plumbing, not the image content.)
+        let mut prop = WorldProp {
+            model: "cylinder".into(),
+            roughness_map: Some("preset:worn".into()),
+            ..WorldProp::default()
+        };
+        let plain = textured_prop_mesh(&prop).expect("mapped cylinder");
+        assert!(plain.normal.is_none(), "no field, no normal map");
+        prop.normal_map = Some("preset:worn".into());
+        let mapped = textured_prop_mesh(&prop).expect("mapped cylinder");
+        assert!(mapped.normal.is_some(), "the field lands on the mesh");
+        // The slot key separates the two, so toggling the field
+        // re-uploads exactly this one mesh.
+        prop.normal_map = None;
+        let key_plain = texture_slot_key(&prop);
+        prop.normal_map = Some("preset:worn".into());
+        assert_ne!(key_plain, texture_slot_key(&prop));
+        // And the field round-trips through the dump JSON.
+        let doc = WorldDoc::from_json(
+            r#"{"version":1,"props":[{"id":"s","type":"prop","model":"box","normal_map":"assets/x_n.png"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(doc.props[0].normal_map.as_deref(), Some("assets/x_n.png"));
     }
 
     #[test]
@@ -5764,6 +6332,250 @@ mod tests {
         assert!(
             !in_scene.batches.iter().any(|b| b.mesh == MESH_PLANE),
             "ground:false must not emit the default grass"
+        );
+    }
+
+    #[test]
+    fn fog_layers_default_off_and_pass_through_when_asked() {
+        // Legacy dumps (neither key) keep the historical flat fog:
+        // both opt-in layers compile to off.
+        let plain = WorldDoc {
+            version: WORLD_DUMP_VERSION,
+            ..Default::default()
+        };
+        let scene = plain.compile_scene(1.0);
+        assert!(!scene.fog_atmosphere, "atmosphere fog is opt-in");
+        assert_eq!(scene.fog_height, 0.0, "height fog is opt-in");
+        assert!(!scene.water_clear, "clear water is opt-in");
+
+        let layered = WorldDoc {
+            version: WORLD_DUMP_VERSION,
+            fog_atmosphere: Some(true),
+            fog_height: Some(0.16),
+            water_clear: Some(true),
+            water_fade: Some(0.6),
+            ..Default::default()
+        };
+        let scene = layered.compile_scene(1.0);
+        assert!(scene.fog_atmosphere);
+        assert_eq!(scene.fog_height, 0.16);
+        assert!(scene.water_clear);
+        assert_eq!(scene.water_fade, 0.6);
+        // A non-positive fade would divide by zero in the shader:
+        // clamped to a hair of water.
+        let thin = WorldDoc {
+            version: WORLD_DUMP_VERSION,
+            water_fade: Some(0.0),
+            ..Default::default()
+        };
+        assert_eq!(thin.compile_scene(1.0).water_fade, 0.05);
+        // A negative falloff is a spec error, not a fog pump: clamped.
+        let bad = WorldDoc {
+            version: WORLD_DUMP_VERSION,
+            fog_height: Some(-2.0),
+            ..Default::default()
+        };
+        assert_eq!(bad.compile_scene(1.0).fog_height, 0.0);
+    }
+
+    #[test]
+    fn grass_fields_compile_to_one_blade_batch() {
+        // Opt-in: a doc with no fields grows no grass and keys as before.
+        let plain = WorldDoc::default();
+        let scene = plain.compile_scene(1.0);
+        assert_eq!(scene.grass_sway, 0.0);
+        assert!(
+            !scene.batches.iter().any(|b| b
+                .instances
+                .iter()
+                .any(|i| i.material == Material::GrassBlade)),
+            "no fields, no blades"
+        );
+        assert!(!plain.gpu_mesh_key().contains("grass:"));
+
+        let mut doc = WorldDoc::default();
+        doc.grass.push(GrassField {
+            center: [10.0, 0.5, -4.0],
+            size: [4.0, 2.0],
+            density: 50.0, // 8 m² -> 400 blades
+            sway: 0.06,
+            seed: 42,
+            avoid: vec![[9.0, -5.0, 11.0, -3.0]],
+            ..Default::default()
+        });
+        let scene = doc.compile_scene(1.0);
+        assert_eq!(scene.grass_sway, 0.06, "the field's wind reaches the scene");
+        let batch = scene
+            .batches
+            .iter()
+            .find(|b| {
+                b.instances
+                    .iter()
+                    .any(|i| i.material == Material::GrassBlade)
+            })
+            .expect("a blade batch");
+        assert_eq!(batch.instances.len(), 400, "density x area blades");
+        for inst in &batch.instances {
+            let p = inst.model.transform_point3(Vec3::ZERO);
+            assert!((8.0..=12.0).contains(&p.x), "root inside the field: {p}");
+            assert!((-5.0..=-3.0).contains(&p.z), "root inside the field: {p}");
+            assert!(
+                !(9.0..=11.0).contains(&p.x) || !(-5.0..=-3.0).contains(&p.z),
+                "no roots in the avoid rect: {p}"
+            );
+            assert_eq!(p.y, 0.5, "roots sit on the field's ground");
+        }
+        // Deterministic: the same doc compiles to the same meadow.
+        let again = doc.compile_scene(1.0);
+        let batch2 = again
+            .batches
+            .iter()
+            .find(|b| {
+                b.instances
+                    .iter()
+                    .any(|i| i.material == Material::GrassBlade)
+            })
+            .unwrap();
+        assert_eq!(batch.instances, batch2.instances, "no re-rolled meadow");
+        // The blade mesh ships in compile_meshes under the same id,
+        // and the mesh key names the fields (count only).
+        let meshes = doc.compile_meshes();
+        assert!(meshes.iter().any(|(id, _)| *id == batch.mesh));
+        let blade = &meshes.iter().find(|(id, _)| *id == batch.mesh).unwrap().1;
+        assert_eq!(blade.indices.len(), 15, "5 triangles per blade (G7 arc)");
+        assert!(blade.double_sided);
+        assert!(doc.gpu_mesh_key().contains("grass:1"));
+    }
+
+    #[test]
+    fn grass_two_tint_mix_is_opt_in_and_deterministic() {
+        // G6: a field may declare a second tip colour and the share of
+        // blades wearing it. Green [104,152,74] always tints g > r and
+        // straw [172,154,94] always tints r > g (the per-blade tone /
+        // warm jitter cannot cross those ratios), so the compiled
+        // tints separate the two populations exactly.
+        let field = |mix: f32| GrassField {
+            center: [0.0, 0.0, 0.0],
+            size: [10.0, 10.0],
+            density: 20.0, // 100 m² -> 2,000 blades
+            color: [104, 152, 74],
+            color2: [172, 154, 94],
+            mix,
+            seed: 7,
+            ..Default::default()
+        };
+        let counts = |mix: f32| {
+            let mut doc = WorldDoc::default();
+            doc.grass.push(field(mix));
+            let scene = doc.compile_scene(1.0);
+            let mut straw = 0usize;
+            let mut total = 0usize;
+            for b in &scene.batches {
+                for i in &b.instances {
+                    if i.material == Material::GrassBlade {
+                        total += 1;
+                        if i.color[0] > i.color[1] {
+                            straw += 1;
+                        }
+                    }
+                }
+            }
+            (straw, total)
+        };
+        let (straw, total) = counts(0.3);
+        assert_eq!(total, 2_000);
+        let share = straw as f32 / total as f32;
+        assert!(
+            (0.24..=0.36).contains(&share),
+            "mix 0.3 lands near 30% straw: {share}"
+        );
+        // mix = 0 (the default): not one straw blade, and the meadow
+        // is the single-tint field's, placement for placement.
+        let (straw0, _) = counts(0.0);
+        assert_eq!(straw0, 0, "no mix declared, no second tint");
+        let mut a = WorldDoc::default();
+        a.grass.push(field(0.0));
+        let mut b = WorldDoc::default();
+        let mut f = field(0.0);
+        f.color2 = [10, 20, 30]; // an unread colour must change nothing
+        b.grass.push(f);
+        let blades_of = |d: &WorldDoc| {
+            d.compile_scene(1.0)
+                .batches
+                .into_iter()
+                .find(|bt| {
+                    bt.instances
+                        .iter()
+                        .any(|i| i.material == Material::GrassBlade)
+                })
+                .map(|bt| bt.instances)
+        };
+        assert_eq!(
+            blades_of(&a),
+            blades_of(&b),
+            "mix = 0 compiles bit-identically whatever color2 says"
+        );
+    }
+
+    #[test]
+    fn grass_table_key_and_static_cache() {
+        // G7 static supply: the key names the whole field table, the
+        // batch carries it, and a cached compile hands back the very
+        // same meadow — while a different table (a tier's density
+        // scale) keys differently and grows a different count.
+        let field = |density: f32| GrassField {
+            center: [0.0, 0.0, 0.0],
+            size: [10.0, 10.0],
+            density,
+            seed: 99,
+            ..Default::default()
+        };
+        let k1 = grass_table_key(&[field(20.0)]);
+        assert_ne!(k1, 0, "0 is the renderer's dynamic marker");
+        assert_eq!(k1, grass_table_key(&[field(20.0)]), "same table, same key");
+        assert_ne!(
+            k1,
+            grass_table_key(&[field(21.0)]),
+            "density is part of the table"
+        );
+        let mut doc = WorldDoc::default();
+        doc.grass.push(field(20.0));
+        let batch_of = |d: &WorldDoc| {
+            d.compile_scene(1.0)
+                .batches
+                .into_iter()
+                .find(|bt| {
+                    bt.instances
+                        .iter()
+                        .any(|i| i.material == Material::GrassBlade)
+                })
+                .expect("a blade batch")
+        };
+        let b1 = batch_of(&doc);
+        assert_eq!(b1.cache_key, k1, "the batch carries the table key");
+        assert_eq!(b1.instances.len(), 2_000);
+        let b2 = batch_of(&doc);
+        assert_eq!(b1.instances, b2.instances, "cached compile, same meadow");
+        // Lean: posture varies per blade — the model's up column is
+        // not the pure-yaw (0, h, 0) for at least some blades.
+        let tilted = b1
+            .instances
+            .iter()
+            .take(64)
+            .filter(|i| {
+                let c = i.model.to_cols_array_2d()[1];
+                c[0].abs() > 1e-3 || c[2].abs() > 1e-3
+            })
+            .count();
+        assert!(
+            tilted > 8,
+            "per-blade lean in the batch: {tilted}/64 tilted"
+        );
+        // A doc with no fields keeps cache_key 0 everywhere.
+        let plain = WorldDoc::default().compile_scene(1.0);
+        assert!(
+            plain.batches.iter().all(|b| b.cache_key == 0),
+            "non-grass scenes stay dynamic-keyed"
         );
     }
 

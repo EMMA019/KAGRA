@@ -8,9 +8,15 @@ license. Assets under other terms (paid, EULA, restricted) are never committed; 
 
 | Pack | Author | License | Attribution | Where |
 |---|---|---|---|---|
+| [3DAssets.dev Mega Weapon Pack (SMG + rifle + rocket launcher)](https://3dassets.dev/api/v1/packs/mega-weapon-pack) | 3dassets.dev | CC0-1.0 | not required | `assets/models/forest_fps/rifle.glb`, `assets/models/forest_fps/launcher.glb` … |
 | [Cinzel Bold (wght 700 instance, Latin subset)](https://github.com/google/fonts/tree/main/ofl/cinzel) | The Cinzel Project Authors (Natanael Gama) | OFL-1.1 | required | `kagra-shared/assets/Cinzel-Bold.ttf` |
 | [Zen Maru Gothic Bold (subset)](https://github.com/google/fonts/tree/main/ofl/zenmarugothic) | The Zen Maru Gothic Project Authors (Yoshimichi Ohira) | OFL-1.1 | required | `kagra-shared/assets/ZenMaruGothic-Bold.ttf` |
 | [Public Sans Bold](https://github.com/uswds/public-sans) | USWDS / GSA; original Libre Franklin by Impallari Type | custom | required | `kagra-shared/assets/PublicSans-Bold.ttf` |
+| [ambientCG garden ground planes (Ground037, Ground086)](https://ambientcg.com) | ambientCG | CC0-1.0 | not required | `assets/models/garden_demo/ground.glb`, `assets/models/garden_demo/streambed_unit.glb` |
+| [ambientCG ground textures (Grass001, Ground037)](https://ambientcg.com) | ambientCG | CC0-1.0 | not required | `assets/textures/forest_fps/ground_grass.png`, `assets/textures/forest_fps/ground_forest.png` … |
+| [KayKit Forest Nature Pack (FREE tier)](https://kaylousberg.itch.io/kaykit-forest) | Kay Lousberg (KayKit) | CC0-1.0 | not required | `assets/models/forest_fps/kk_tree1.glb`, `assets/models/forest_fps/kk_tree2.glb` … |
+| [Riclmbr Low Poly Stylized Trees Pack](https://riclmbr.itch.io/low-poly-stylized-trees-pack) | Riclmbr | CC0-1.0 | not required | `assets/models/forest_fps/rb_oak.glb`, `assets/models/forest_fps/rb_round.glb` … |
+| [UnnamedReal Starter Nature - Low Poly Pack](https://unnamedreal.itch.io/starter-nature-low-poly) | UnnamedReal | CC0-1.0 | not required | `assets/models/forest_fps/ur_flowers_red.glb`, `assets/models/forest_fps/ur_flowers_yellow.glb` … |
 | [PixelMplus10-Regular](http://itouhiro.hatenablog.com/entry/20130602/font) | itouhiro; M+ FONTS PROJECT | custom | required | `kagra-shared/assets/PixelMplus10-Regular.ttf` |
 | [KayKit Adventurers Character Pack 1.0](https://kaylousberg.itch.io/kaykit-adventurers) | Kay Lousberg (www.kaylousberg.com) | CC0-1.0 | not required | `assets/library/kaykit/adventurers/**` |
 | [KayKit City Builder Bits 1.0](https://kaylousberg.itch.io/city-builder-bits) | Kay Lousberg (www.kaylousberg.com) | CC0-1.0 | not required | `assets/library/kaykit/city-builder-bits/**` |
@@ -48,6 +54,10 @@ license. Assets under other terms (paid, EULA, restricted) are never committed; 
 | [Cartoon Field Game Background](https://opengameart.org/content/cartoon-field-game-background) | Segel | CC0-1.0 | not required | `assets/diamond_days/country.png` |
 | [wreaderror — Lightning](https://opengameart.org/content/lightning) | wreaderror | CC0-1.0 | not required | `assets/textures/city_action/magic_atlas.png` |
 | [Shibuya demo street map (from OpenStreetMap)](https://www.openstreetmap.org/copyright) | OpenStreetMap contributors | ODbL-1.0 | required | `kagra-shared/assets/maps/shibuya_demo.kagra.json` |
+| [Poly Haven photoreal forest models (forest_fps_dark)](https://polyhaven.com) | Poly Haven | CC0-1.0 | not required | `assets/models/forest_fps_dark/ph_fir_tree.glb`, `assets/models/forest_fps_dark/ph_fir_tree_foliage.glb` … |
+| [Poly Haven garden models, full PBR (garden_demo)](https://polyhaven.com/models) | Poly Haven | CC0-1.0 | not required | `assets/models/garden_demo/fir_tree_01.glb`, `assets/models/garden_demo/island_tree_02.glb` … |
+| [Poly Haven ground textures (forest_fps_dark)](https://polyhaven.com) | Poly Haven | CC0-1.0 | not required | `assets/textures/forest_fps_dark/ground_forest.png`, `assets/textures/forest_fps_dark/ground_dirt.png` … |
+| [Poly Haven HDRI sunny_vondelpark (garden_demo env)](https://polyhaven.com/a/sunny_vondelpark) | Poly Haven | CC0-1.0 | not required | `assets/textures/garden_demo/env_vondelpark.png` |
 | [Poly Haven props (31 models)](https://polyhaven.com/models) | Poly Haven contributors (per model, see credits) | CC0-1.0 | not required | `assets/library/polyhaven/props/**` |
 | [Poly Haven sky plates (Kloppenheim 02, Moonless Golf)](https://polyhaven.com/license) | Poly Haven | CC0-1.0 | not required | `assets/diamond_days/sky_day.png`, `assets/diamond_days/sky_night.png` |
 | [KAGRA synthesized tones (jump, fire, card, bgm)](https://github.com/EMMA019/KAGRA) | KAGRA project | CC0-1.0 | not required | `assets/audio/*.wav` |
@@ -59,6 +69,7 @@ license. Assets under other terms (paid, EULA, restricted) are never committed; 
 | [KAGRA package data (unit_cube.glb, synthetic_dance.bvh)](https://github.com/EMMA019/KAGRA) | KAGRA project (generated) | custom | not required | `kagra/data/*` |
 | [KAGRA demo road grid](https://github.com/EMMA019/KAGRA) | KAGRA project | CC0-1.0 | not required | `kagra-shared/assets/maps/demo_grid.kagra.json` |
 | [Diamond Days launcher icon (whole, adaptive front and back layers)](https://github.com/EMMA019/KAGRA) | KAGRA project | CC0-1.0 | not required | `assets/icons/diamond_days.png`, `assets/icons/diamond_days_front.png` … |
+| [KAGRA garden_demo drawn textures](https://github.com/EMMA019/KAGRA) | KAGRA project | CC0-1.0 | not required | `assets/textures/garden_demo/**` |
 | [Harlem Night (city_action BGM)](https://github.com/EMMA019/KAGRA) | KAGRA project | CC0-1.0 | not required | `assets/audio/city_action/*.mp3` |
 | [HOP-BEAT models (bunny, slime, beetle, frog, bat, rooftop towers, lit windows, lamp post)](https://github.com/EMMA019/KAGRA) | KAGRA project | CC0-1.0 | not required | `assets/models/hop_beat/*.glb` |
 | [HOP-BEAT music (procedural loop + stingers)](https://github.com/EMMA019/KAGRA) | KAGRA project (Emma) | CC0-1.0 | not required | `assets/audio/hop_beat/hop_beat_*.mp3`, `assets/audio/hop_beat/hop_beat_beatgrid.json` |
@@ -73,6 +84,7 @@ license. Assets under other terms (paid, EULA, restricted) are never committed; 
 | [Moonlit Swarm textures (original)](https://github.com/EMMA019/KAGRA) | KAGRA project | CC0-1.0 | not required | `assets/textures/survivor_arena/*.png` |
 | [Ult Ready (city_action SFX)](https://github.com/EMMA019/KAGRA) | KAGRA project | CC0-1.0 | not required | `assets/audio/city_action/ult_ready.mp3` |
 | [Synty POLYGON Fantasy Kingdom models (not committed)](https://syntystore.com/products/polygon-fantasy-kingdom) | Synty Studios | custom | not required | `assets-private/synty/**` |
+| [Synty POLYGON Enchanted Forest models (not committed)](https://syntystore.com/products/polygon-fantasy-enchanted-forest) | Synty Studios | custom | not required | `assets-private/synty/**` |
 
 ## Required attribution
 

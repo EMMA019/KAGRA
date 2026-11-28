@@ -1,0 +1,1483 @@
+{
+  "game": {
+    "audio": {
+      "enabled": false
+    },
+    "balance": {
+      "air_accel": 120.0,
+      "buffer_secs": 0.12,
+      "cam_dist": 7.6,
+      "cam_fall_pull": 0.1,
+      "cam_follow_rate": 5.5,
+      "cam_height": 2.9,
+      "cam_look_ahead": 1.2,
+      "cam_look_height": 1.35,
+      "cam_orbit_rate": 0.009,
+      "cam_rise_rate": 2.5,
+      "coyote_secs": 0.1,
+      "fall_gravity_mult": 1.4,
+      "gravity": 40.56,
+      "ground_accel": 120.0,
+      "ground_snap": 0.14,
+      "height": 1.45,
+      "jump_cut_mult": 2.0,
+      "max_fall_speed": 18.0,
+      "radius": 0.34
+    },
+    "characters": [
+      {
+        "abilities": [
+          {
+            "climb_speed": 3.2,
+            "fly_speed_scale": 0.9,
+            "kind": "fly",
+            "lift_decay_secs": 1.6,
+            "sink_speed": 1.1,
+            "stamina_secs": 3.0
+          }
+        ],
+        "blurb": "Hold FLY to flutter — she sinks as she goes",
+        "body": "Fairy",
+        "gravity_scale": 1.0,
+        "id": "fairy",
+        "jump_speed": 10.66,
+        "name": "Fairy",
+        "run_speed": 5.98
+      },
+      {
+        "abilities": [],
+        "blurb": "Fast feet, highest jump",
+        "body": "Jester",
+        "gravity_scale": 1.05,
+        "id": "jester",
+        "jump_speed": 12.22,
+        "name": "Jester",
+        "run_speed": 6.5
+      },
+      {
+        "abilities": [],
+        "blurb": "Low gravity, floats down",
+        "body": "Princess",
+        "gravity_scale": 0.8,
+        "id": "princess",
+        "jump_speed": 10.4,
+        "name": "Princess",
+        "run_speed": 5.72
+      },
+      {
+        "abilities": [],
+        "blurb": "The standard runner",
+        "body": "Peasant_F",
+        "gravity_scale": 1.0,
+        "id": "peasant",
+        "jump_speed": 11.18,
+        "name": "Peasant",
+        "run_speed": 6.24
+      }
+    ],
+    "chunks": [
+      {
+        "entry_platform": 0,
+        "exit_platform": 7,
+        "length": 37.0,
+        "stage": 0
+      },
+      {
+        "entry_platform": 0,
+        "exit_platform": 7,
+        "length": 38.0,
+        "stage": 1
+      },
+      {
+        "entry_platform": 0,
+        "exit_platform": 1,
+        "length": 46.0,
+        "stage": 2
+      }
+    ],
+    "endless": {
+      "gap_ramp_m": 600.0,
+      "lives": 3,
+      "max_gap": 2.4,
+      "speed_ramp_m": 800.0,
+      "speed_scale_max": 1.5,
+      "start_gap": 1.0,
+      "zone_chunks": 5
+    },
+    "id": "forest_obby",
+    "landmarks": {
+      "max_offset_m": 34.0,
+      "pieces": [
+        {
+          "below": 9.9,
+          "glb": "tree_giant.glb",
+          "radius": 29.0,
+          "scale": 0.5,
+          "sink": 6.0,
+          "top": 73.6
+        },
+        {
+          "below": 0.08,
+          "glb": "mushroom_group.glb",
+          "radius": 1.03,
+          "scale": 4.0,
+          "sink": 0.8,
+          "top": 1.16
+        },
+        {
+          "below": 0.6,
+          "glb": "crystal.glb",
+          "radius": 1.73,
+          "scale": 1.5,
+          "sink": 0.3,
+          "top": 4.07
+        },
+        {
+          "below": 1.04,
+          "glb": "archway.glb",
+          "radius": 1.96,
+          "scale": 1.6,
+          "sink": 0.2,
+          "top": 4.45
+        }
+      ]
+    },
+    "seed": 7,
+    "stages": [
+      {
+        "accent": [
+          255,
+          170,
+          205
+        ],
+        "checkpoints": [
+          [
+            0.0,
+            1.2,
+            -15.0
+          ]
+        ],
+        "crystal_offsets": [
+          [
+            -1.15,
+            0.55,
+            0.45
+          ]
+        ],
+        "decor": [
+          {
+            "glb": "assets/models/forest_fps/kk_tree1.glb",
+            "pos": [
+              -7.5,
+              0.0,
+              2.0
+            ],
+            "scale": 1.6,
+            "yaw": 0.4
+          },
+          {
+            "glb": "assets/models/forest_fps/kk_tree2.glb",
+            "pos": [
+              7.5,
+              0.0,
+              -6.0
+            ],
+            "scale": 1.5,
+            "yaw": 2.1
+          },
+          {
+            "glb": "assets/models/forest_fps/mushroom_group.glb",
+            "pos": [
+              3.2,
+              0.0,
+              5.0
+            ],
+            "scale": 1.2,
+            "yaw": 0.0
+          },
+          {
+            "glb": "assets/models/forest_fps/mushroom.glb",
+            "pos": [
+              -2.8,
+              0.0,
+              -3.0
+            ],
+            "scale": 1.1,
+            "yaw": 1.2
+          },
+          {
+            "glb": "assets/models/forest_fps/kk_tree3.glb",
+            "pos": [
+              7.0,
+              1.2,
+              -20.0
+            ],
+            "scale": 1.3,
+            "yaw": 0.9
+          },
+          {
+            "glb": "assets/models/forest_fps/fern.glb",
+            "pos": [
+              -3.0,
+              0.0,
+              9.0
+            ],
+            "scale": 1.4,
+            "yaw": 0.0
+          },
+          {
+            "glb": "assets/models/forest_fps/log.glb",
+            "pos": [
+              5.6,
+              1.2,
+              -28.0
+            ],
+            "scale": 1.0,
+            "yaw": 0.7
+          }
+        ],
+        "fly_ceiling": 6.0,
+        "goal": [
+          0.0,
+          1.2,
+          -29.0
+        ],
+        "kill_y": -6.0,
+        "name": "First Steps",
+        "path": [
+          [
+            0.0,
+            0.0,
+            8.0
+          ],
+          [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          [
+            0.0,
+            0.4,
+            -9.0
+          ],
+          [
+            0.0,
+            0.8,
+            -12.0
+          ],
+          [
+            0.0,
+            1.2,
+            -15.0
+          ],
+          [
+            0.0,
+            1.2,
+            -19.5
+          ],
+          [
+            0.0,
+            1.44,
+            -24.0
+          ],
+          [
+            0.0,
+            1.2,
+            -29.0
+          ]
+        ],
+        "platforms": [
+          {
+            "center": [
+              0.0,
+              -0.25,
+              8.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              9.0,
+              0.5,
+              9.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              -0.25,
+              -1.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              7.0,
+              0.5,
+              11.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              0.05,
+              -9.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              4.0,
+              0.7,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              0.45,
+              -12.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              4.0,
+              0.7,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              0.85,
+              -15.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              4.0,
+              0.7,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              0.95,
+              -19.5
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              4.5,
+              0.5,
+              4.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              1.35,
+              -24.0
+            ],
+            "kind": "one_way",
+            "path": [],
+            "size": [
+              3.4,
+              0.18,
+              3.4
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              0.95,
+              -29.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              6.0,
+              0.5,
+              5.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              -7.5,
+              -0.25,
+              2.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              4.0,
+              0.5,
+              4.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              7.5,
+              -0.25,
+              -6.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              4.0,
+              0.5,
+              4.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              7.0,
+              0.95,
+              -20.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.6,
+              0.5,
+              3.6
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          }
+        ],
+        "spawn": [
+          0.0,
+          0.0,
+          8.0
+        ],
+        "spawn_yaw": 3.1415927,
+        "theme": [
+          110,
+          215,
+          165
+        ]
+      },
+      {
+        "accent": [
+          255,
+          205,
+          110
+        ],
+        "checkpoints": [
+          [
+            0.0,
+            0.0,
+            -14.5
+          ]
+        ],
+        "crystal_offsets": [
+          [
+            -2.35,
+            -0.85,
+            0.45
+          ]
+        ],
+        "decor": [
+          {
+            "glb": "assets/models/forest_fps/rb_round.glb",
+            "pos": [
+              -7.5,
+              0.0,
+              -8.0
+            ],
+            "scale": 1.5,
+            "yaw": 0.3
+          },
+          {
+            "glb": "assets/models/forest_fps/rb_birch.glb",
+            "pos": [
+              8.0,
+              0.0,
+              4.0
+            ],
+            "scale": 1.6,
+            "yaw": 1.8
+          },
+          {
+            "glb": "assets/models/forest_fps/mushroom.glb",
+            "pos": [
+              2.6,
+              0.0,
+              -13.4
+            ],
+            "scale": 1.2,
+            "yaw": 0.0
+          },
+          {
+            "glb": "assets/models/forest_fps/kk_tree2.glb",
+            "pos": [
+              -3.0,
+              0.0,
+              7.0
+            ],
+            "scale": 1.4,
+            "yaw": 2.6
+          },
+          {
+            "glb": "assets/models/forest_fps/fern.glb",
+            "pos": [
+              3.0,
+              1.6,
+              -25.8
+            ],
+            "scale": 1.3,
+            "yaw": 0.0
+          }
+        ],
+        "fly_ceiling": 7.0,
+        "goal": [
+          10.5,
+          1.6,
+          -29.0
+        ],
+        "kill_y": -6.0,
+        "name": "Moving Meadows",
+        "path": [
+          [
+            0.0,
+            0.0,
+            8.0
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ],
+          [
+            0.0,
+            0.0,
+            -0.6
+          ],
+          [
+            0.0,
+            0.0,
+            -11.4
+          ],
+          [
+            0.0,
+            0.0,
+            -14.5
+          ],
+          [
+            2.5,
+            0.69,
+            -19.0
+          ],
+          [
+            -1.5,
+            1.39,
+            -21.5
+          ],
+          [
+            0.0,
+            1.6,
+            -25.0
+          ],
+          [
+            0.0,
+            1.6,
+            -29.0
+          ],
+          [
+            7.6,
+            1.6,
+            -29.0
+          ],
+          [
+            10.5,
+            1.6,
+            -29.0
+          ]
+        ],
+        "platforms": [
+          {
+            "center": [
+              0.0,
+              -0.25,
+              5.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              8.0,
+              0.5,
+              10.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              -0.2,
+              -0.6
+            ],
+            "kind": "moving",
+            "path": [
+              [
+                0.0,
+                -0.2,
+                -0.6
+              ],
+              [
+                0.0,
+                -0.2,
+                -11.4
+              ]
+            ],
+            "size": [
+              3.2,
+              0.4,
+              3.2
+            ],
+            "speed": 2.2,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              -0.25,
+              -14.5
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              7.0,
+              0.5,
+              5.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              2.5,
+              0.6,
+              -19.0
+            ],
+            "kind": "one_way",
+            "path": [],
+            "size": [
+              3.0,
+              0.18,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              -1.5,
+              1.3,
+              -21.5
+            ],
+            "kind": "one_way",
+            "path": [],
+            "size": [
+              3.0,
+              0.18,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              1.35,
+              -25.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              6.0,
+              0.5,
+              4.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              1.4,
+              -29.0
+            ],
+            "kind": "moving",
+            "path": [
+              [
+                0.0,
+                1.4,
+                -29.0
+              ],
+              [
+                7.6,
+                1.4,
+                -29.0
+              ]
+            ],
+            "size": [
+              3.2,
+              0.4,
+              3.2
+            ],
+            "speed": 2.4,
+            "wait": 0.4
+          },
+          {
+            "center": [
+              10.5,
+              1.35,
+              -29.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              4.0,
+              0.5,
+              4.5
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              -7.5,
+              -0.25,
+              -8.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              4.0,
+              0.5,
+              4.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              8.0,
+              -0.25,
+              4.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              4.0,
+              0.5,
+              4.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          }
+        ],
+        "spawn": [
+          0.0,
+          0.0,
+          8.0
+        ],
+        "spawn_yaw": 3.1415927,
+        "theme": [
+          120,
+          190,
+          240
+        ]
+      },
+      {
+        "accent": [
+          140,
+          220,
+          255
+        ],
+        "checkpoints": [
+          [
+            -3.3774993,
+            5.5,
+            -22.050001
+          ]
+        ],
+        "crystal_offsets": [
+          [
+            0.87,
+            -0.5,
+            0.35
+          ]
+        ],
+        "decor": [
+          {
+            "glb": "assets/models/forest_fps/log.glb",
+            "pos": [
+              -8.0,
+              0.0,
+              -13.0
+            ],
+            "scale": 1.2,
+            "yaw": 0.5
+          },
+          {
+            "glb": "assets/models/forest_fps/kk_tree1.glb",
+            "pos": [
+              8.0,
+              0.0,
+              -20.0
+            ],
+            "scale": 1.7,
+            "yaw": 1.1
+          },
+          {
+            "glb": "assets/models/forest_fps/tree_giant.glb",
+            "pos": [
+              17.0,
+              -1.0,
+              -36.0
+            ],
+            "scale": 1.2,
+            "yaw": 0.0
+          },
+          {
+            "glb": "assets/models/forest_fps/mushroom_group.glb",
+            "pos": [
+              2.8,
+              0.0,
+              -14.0
+            ],
+            "scale": 1.2,
+            "yaw": 0.0
+          },
+          {
+            "glb": "assets/models/forest_fps/mushroom.glb",
+            "pos": [
+              -2.6,
+              0.0,
+              -18.6
+            ],
+            "scale": 1.0,
+            "yaw": 2.2
+          }
+        ],
+        "fly_ceiling": 12.6,
+        "goal": [
+          0.0,
+          11.2,
+          -24.0
+        ],
+        "kill_y": -6.0,
+        "name": "Fairy Tower",
+        "path": [
+          [
+            0.0,
+            0.0,
+            -16.0
+          ],
+          [
+            0.0,
+            0.75,
+            -20.1
+          ],
+          [
+            3.3774993,
+            1.7,
+            -22.05
+          ],
+          [
+            3.377499,
+            2.65,
+            -25.95
+          ],
+          [
+            -3.4094884e-7,
+            3.6,
+            -27.9
+          ],
+          [
+            -3.3774993,
+            4.55,
+            -25.949999
+          ],
+          [
+            -3.3774993,
+            5.5,
+            -22.050001
+          ],
+          [
+            6.818977e-7,
+            6.45,
+            -20.1
+          ],
+          [
+            3.3775,
+            7.4,
+            -22.050001
+          ],
+          [
+            3.3774986,
+            8.35,
+            -25.95
+          ],
+          [
+            -9.301407e-8,
+            9.3,
+            -27.9
+          ],
+          [
+            -3.3774989,
+            10.25,
+            -25.95
+          ],
+          [
+            -3.3774981,
+            11.2,
+            -22.049997
+          ],
+          [
+            0.0,
+            11.2,
+            -24.0
+          ]
+        ],
+        "platforms": [
+          {
+            "center": [
+              0.0,
+              -0.25,
+              -16.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              7.0,
+              0.5,
+              7.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              10.95,
+              -24.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              5.0,
+              0.5,
+              5.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              -8.0,
+              -0.25,
+              -13.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              4.0,
+              0.5,
+              4.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              8.0,
+              -0.25,
+              -20.0
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              4.0,
+              0.5,
+              4.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              0.0,
+              0.55,
+              -20.1
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              3.3774993,
+              1.5,
+              -22.05
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              3.377499,
+              2.45,
+              -25.95
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              -3.4094884e-7,
+              3.3999999,
+              -27.9
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              -3.3774993,
+              4.3500004,
+              -25.949999
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              -3.3774993,
+              5.3,
+              -22.050001
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              6.818977e-7,
+              6.25,
+              -20.1
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              3.3775,
+              7.2000003,
+              -22.050001
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              3.3774986,
+              8.150001,
+              -25.95
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              -9.301407e-8,
+              9.1,
+              -27.9
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              -3.3774989,
+              10.05,
+              -25.95
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          },
+          {
+            "center": [
+              -3.3774981,
+              11.0,
+              -22.049997
+            ],
+            "kind": "static",
+            "path": [],
+            "size": [
+              3.0,
+              0.4,
+              3.0
+            ],
+            "speed": 2.0,
+            "wait": 0.5
+          }
+        ],
+        "spawn": [
+          0.0,
+          0.0,
+          -16.0
+        ],
+        "spawn_yaw": 3.1415927,
+        "theme": [
+          235,
+          160,
+          215
+        ]
+      }
+    ],
+    "title": "Forest Obby",
+    "zones": [
+      {
+        "accent": null,
+        "accent_weights": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "backdrop": [
+          138,
+          186,
+          148
+        ],
+        "crown_crystal": 0.25,
+        "exposure": 1.12,
+        "fog_end": 170.0,
+        "fog_start": 45.0,
+        "hemi_ground": [
+          0.42,
+          0.38,
+          0.3
+        ],
+        "hemi_sky": [
+          0.62,
+          0.68,
+          0.82
+        ],
+        "name": "Forest",
+        "sea": [
+          84,
+          186,
+          222
+        ],
+        "sky": [
+          168,
+          216,
+          250
+        ],
+        "sun": [
+          1.0,
+          0.96,
+          0.86
+        ],
+        "sun_intensity": 1.35,
+        "theme": null,
+        "tree_weights": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "accent": [
+          255,
+          120,
+          110
+        ],
+        "accent_weights": [
+          0.7,
+          1.6,
+          3.0,
+          1.0,
+          0.6
+        ],
+        "backdrop": [
+          190,
+          152,
+          108
+        ],
+        "crown_crystal": 0.12,
+        "exposure": 1.1,
+        "fog_end": 155.0,
+        "fog_start": 42.0,
+        "hemi_ground": [
+          0.48,
+          0.37,
+          0.26
+        ],
+        "hemi_sky": [
+          0.78,
+          0.66,
+          0.52
+        ],
+        "name": "Mushroom Valley",
+        "sea": [
+          80,
+          178,
+          196
+        ],
+        "sky": [
+          250,
+          216,
+          175
+        ],
+        "sun": [
+          1.0,
+          0.84,
+          0.6
+        ],
+        "sun_intensity": 1.4,
+        "theme": [
+          240,
+          168,
+          96
+        ],
+        "tree_weights": [
+          1.0,
+          1.8,
+          0.4
+        ]
+      },
+      {
+        "accent": [
+          110,
+          235,
+          215
+        ],
+        "accent_weights": [
+          0.8,
+          0.6,
+          0.7,
+          0.7,
+          1.8
+        ],
+        "backdrop": [
+          104,
+          128,
+          172
+        ],
+        "crown_crystal": 0.55,
+        "exposure": 1.07,
+        "fog_end": 145.0,
+        "fog_start": 38.0,
+        "hemi_ground": [
+          0.34,
+          0.33,
+          0.44
+        ],
+        "hemi_sky": [
+          0.54,
+          0.58,
+          0.8
+        ],
+        "name": "Crystal Reach",
+        "sea": [
+          58,
+          146,
+          208
+        ],
+        "sky": [
+          148,
+          168,
+          224
+        ],
+        "sun": [
+          0.86,
+          0.82,
+          1.0
+        ],
+        "sun_intensity": 1.18,
+        "theme": [
+          148,
+          164,
+          238
+        ],
+        "tree_weights": [
+          0.7,
+          0.3,
+          1.7
+        ]
+      },
+      {
+        "accent": [
+          255,
+          190,
+          90
+        ],
+        "accent_weights": [
+          1.0,
+          1.8,
+          0.8,
+          1.0,
+          0.8
+        ],
+        "backdrop": [
+          196,
+          130,
+          96
+        ],
+        "crown_crystal": 0.2,
+        "exposure": 1.08,
+        "fog_end": 150.0,
+        "fog_start": 40.0,
+        "hemi_ground": [
+          0.46,
+          0.34,
+          0.28
+        ],
+        "hemi_sky": [
+          0.8,
+          0.6,
+          0.48
+        ],
+        "name": "Sunset Grove",
+        "sea": [
+          96,
+          150,
+          180
+        ],
+        "sky": [
+          252,
+          186,
+          140
+        ],
+        "sun": [
+          1.0,
+          0.72,
+          0.45
+        ],
+        "sun_intensity": 1.45,
+        "theme": [
+          238,
+          150,
+          120
+        ],
+        "tree_weights": [
+          1.2,
+          1.6,
+          0.5
+        ]
+      }
+    ]
+  },
+  "genre": "forest_obby",
+  "quality_tiers": {
+    "tiers": {
+      "max": {
+        "shadow_softness": 1.4
+      },
+      "safe": {
+        "bloom_scale": 1.0
+      }
+    }
+  },
+  "version": 1
+}

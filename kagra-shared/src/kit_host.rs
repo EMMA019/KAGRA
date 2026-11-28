@@ -136,6 +136,31 @@ pub const KITS: &[(Detect, Load)] = &[
     (crate::city_action::is_city_action_dump, |json| {
         Ok(Box::new(crate::city_action::CityAction::from_json(json)?))
     }),
+    (crate::synty_cast::is_synty_cast_dump, |json| {
+        Ok(Box::new(crate::synty_cast::SyntyCast::from_json(json)?))
+    }),
+    (crate::creature_tamer::is_creature_tamer_dump, |json| {
+        Ok(Box::new(crate::creature_tamer::CreatureTamer::from_json(
+            json,
+        )?))
+    }),
+    (crate::forest_fps::is_forest_fps_dump, |json| {
+        Ok(Box::new(crate::forest_fps::ForestFps::from_json(json)?))
+    }),
+    (crate::forest_fps_dark::is_forest_fps_dark_dump, |json| {
+        Ok(Box::new(crate::forest_fps_dark::ForestFpsDark::from_json(
+            json,
+        )?))
+    }),
+    (crate::forest_obby::is_forest_obby_dump, |json| {
+        Ok(Box::new(crate::forest_obby::ForestObby::from_json(json)?))
+    }),
+    (crate::garden_demo::is_garden_demo_dump, |json| {
+        Ok(Box::new(crate::garden_demo::GardenDemo::from_json(json)?))
+    }),
+    (crate::sky_vista::is_sky_vista_dump, |json| {
+        Ok(Box::new(crate::sky_vista::SkyVista::from_json(json)?))
+    }),
     // new_kit.py adds kits above this line.
 ];
 

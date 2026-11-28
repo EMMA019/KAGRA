@@ -1,0 +1,1404 @@
+{
+  "game": {
+    "audience": [
+      {
+        "glb": "assets/models/creature_tamer/audience_fairy.glb",
+        "id": "fairy"
+      },
+      {
+        "glb": "assets/models/creature_tamer/audience_peasant_f.glb",
+        "id": "peasant_f"
+      },
+      {
+        "glb": "assets/models/creature_tamer/audience_peasant_m.glb",
+        "id": "peasant_m"
+      },
+      {
+        "glb": "assets/models/creature_tamer/audience_nun.glb",
+        "id": "nun"
+      }
+    ],
+    "audio": {
+      "enabled": false
+    },
+    "bond_events": [
+      {
+        "choices": [
+          {
+            "label_en": "Read it together",
+            "label_ja": "いっしょに 読む",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 2,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 1,
+                "spc": 2
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "The strange letters start to make sense.",
+            "result_ja": "ふしぎな 文字が 少し 読めるように なった"
+          },
+          {
+            "label_en": "Make tea",
+            "label_ja": "おちゃを 入れる",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": -12,
+              "teach": null
+            },
+            "result_en": "Warm tea settles the heart.",
+            "result_ja": "あたたかい おちゃで 心が 落ち着いた"
+          }
+        ],
+        "gate": "Any",
+        "id": "bond_mage",
+        "scene_en": "Meiji shows you an old spellbook.",
+        "scene_ja": "メイジが 古い まほう書を 見せてくれた"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Pray beside her",
+            "label_ja": "となりで いのる",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 1,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 2,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "A quiet strength wraps the body.",
+            "result_ja": "静かな 力が 体を つつんだ"
+          },
+          {
+            "label_en": "Slip away quietly",
+            "label_ja": "そっと 離れる",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 2,
+              "money": 0,
+              "mood": 0,
+              "nature": 3,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "You guarded the prayer, in your way.",
+            "result_ja": "いのりを 守れた 気がした"
+          }
+        ],
+        "gate": "Any",
+        "id": "bond_priest",
+        "scene_en": "Purisu is praying at the great tree's roots.",
+        "scene_ja": "プリスが 大樹の 根元で いのっている"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Dance along",
+            "label_ja": "いっしょに おどる",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 2,
+              "money": 0,
+              "mood": 1,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "Round and round, laughing!",
+            "result_ja": "まわりながら 大笑いした！"
+          },
+          {
+            "label_en": "Cheer with claps",
+            "label_ja": "声で 応援",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 2,
+              "stats": {
+                "atk": 1,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 1
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "The dance blooms under the applause.",
+            "result_ja": "ジェスの おどりが どんどん 上手く なった"
+          }
+        ],
+        "gate": "Any",
+        "id": "bond_jester",
+        "scene_en": "Jesu shows you the festival dance.",
+        "scene_ja": "ジェスが 祭りの おどりを 見せてくれた"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Lend a hand",
+            "label_ja": "手伝う",
+            "outcome": {
+              "fatigue": 8,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 2,
+                "def": 1,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "Holding the heavy tools trains the arms.",
+            "result_ja": "重い どうぐを 持つ うでが きたえられた"
+          },
+          {
+            "label_en": "Watch and learn",
+            "label_ja": "見て 学ぶ",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 2,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 2,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "You learn what care for tools means.",
+            "result_ja": "どうぐの 大切さが 分かった"
+          }
+        ],
+        "gate": "Any",
+        "id": "bond_blacksmith",
+        "scene_en": "Tetsu is mending a broken tool.",
+        "scene_ja": "テツが こわれた どうぐを 直している"
+      }
+    ],
+    "camp_events": [
+      {
+        "choices": [
+          {
+            "label_en": "Drink from the spring",
+            "label_ja": "いずみの 水を のむ",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": -10,
+              "teach": null
+            },
+            "result_en": "Your body feels lighter and your heart settles.",
+            "result_ja": "体が かるくなり、心が 落ち着いた"
+          },
+          {
+            "label_en": "Listen to the water",
+            "label_ja": "水の 音を きく",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 2
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "The water's sound takes the shape of a spell.",
+            "result_ja": "水の 音が まほうの 形に きこえた"
+          }
+        ],
+        "gate": "Any",
+        "id": "camp_spring",
+        "scene_en": "You find a spring deep in the forest.",
+        "scene_ja": "深い 森の いずみを 見つけた"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Echo the voice",
+            "label_ja": "声を まねる",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 2,
+                "spc": 1
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "Your body learns how to answer the echo.",
+            "result_ja": "声の 返し方を 体が おぼえた"
+          },
+          {
+            "label_en": "Sleep quietly",
+            "label_ja": "静かに ねむる",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 1,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": -8,
+              "teach": null
+            },
+            "result_en": "Deep sleep puts your heart in order.",
+            "result_ja": "深い ねむりで 気持ちが ととのった"
+          }
+        ],
+        "gate": "Any",
+        "id": "camp_echo",
+        "scene_en": "A voice echoes inside an old hollow tree.",
+        "scene_ja": "古い 木の うろで 声が 反響した"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Guide them home",
+            "label_ja": "村まで 送る",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 3,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "The child smiles and returns to the village.",
+            "result_ja": "子は 笑って 村へ 帰っていった"
+          },
+          {
+            "label_en": "Show the shortcut",
+            "label_ja": "近道を 教える",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 1,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 1
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "You wave them off and return to training.",
+            "result_ja": "子を 見送り、修行に もどった"
+          }
+        ],
+        "gate": "Any",
+        "id": "camp_lost_child",
+        "scene_en": "A small child is lost in the forest.",
+        "scene_ja": "森で 小さな 子が まよっている"
+      }
+    ],
+    "events": [
+      {
+        "choices": [
+          {
+            "label_en": "Draw near",
+            "label_ja": "ちかづく",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 2
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "The spirit smiles and shares its strength.",
+            "result_ja": "せいれいが 笑って 力を わけてくれた"
+          },
+          {
+            "label_en": "Watch quietly",
+            "label_ja": "そっと 見る",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 2,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": -8,
+              "teach": null
+            },
+            "result_en": "The quiet moment settles the heart.",
+            "result_ja": "静かな 時間が 心を 落ち着かせた"
+          }
+        ],
+        "gate": "Any",
+        "id": "pond",
+        "scene_en": "A spirit shimmers by the pond.",
+        "scene_ja": "いけの ほとりで せいれいが ゆれている"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Eat together",
+            "label_ja": "いっしょに 食べる",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 1,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 2,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "You share them, berry by berry.",
+            "result_ja": "ふたりで 分けて 食べた"
+          },
+          {
+            "label_en": "Take them home",
+            "label_ja": "持ち帰る",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 40,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "Sold later for a little money.",
+            "result_ja": "あとで 売って お金に なった"
+          },
+          {
+            "label_en": "Leave them",
+            "label_ja": "実を 残す",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 2,
+              "money": 0,
+              "mood": 0,
+              "nature": 4,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "Left for the forest's other mouths.",
+            "result_ja": "森の みんなの ために 残してきた"
+          }
+        ],
+        "gate": "Any",
+        "id": "berries",
+        "scene_en": "Sweet berries, deep in the forest.",
+        "scene_ja": "森の 奥で あまい 木の実を 見つけた"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Show the way",
+            "label_ja": "道を 教える",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 60,
+              "mood": 0,
+              "nature": 2,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "The traveler leaves thanks — and coins.",
+            "result_ja": "旅人が お礼に お金を 置いていった"
+          },
+          {
+            "label_en": "Walk them to the village",
+            "label_ja": "村まで 送る",
+            "outcome": {
+              "fatigue": 10,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 2,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "The long walk strengthens the legs.",
+            "result_ja": "長い 道のりが 足腰を きたえた"
+          }
+        ],
+        "gate": "Any",
+        "id": "traveler",
+        "scene_en": "A traveler asks the way.",
+        "scene_ja": "旅人が 道を たずねてきた"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Shelter under the great tree",
+            "label_ja": "大樹の 下で 雨宿り",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 1,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": -10,
+              "teach": null
+            },
+            "result_en": "You wait it out together, steady and dry.",
+            "result_ja": "嵐が 去るまで 大樹と いっしょに 待った"
+          },
+          {
+            "label_en": "Train in the storm",
+            "label_ja": "嵐の 中で 修行",
+            "outcome": {
+              "fatigue": 15,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": -1,
+              "nature": 0,
+              "stats": {
+                "atk": 2,
+                "def": 1,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "Standing against the wind, unbowed!",
+            "result_ja": "風に 負けず 立ち続けた！"
+          }
+        ],
+        "gate": "Any",
+        "id": "storm",
+        "scene_en": "A storm is rolling in!",
+        "scene_ja": "嵐が 近づいてきた！"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Join the ring",
+            "label_ja": "輪に 加わる",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 1,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 2,
+                "spc": 1
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "Turning with them, you feel the magic flow.",
+            "result_ja": "まわりながら 魔力を 感じた"
+          },
+          {
+            "label_en": "Listen to the song",
+            "label_ja": "歌を 聞く",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 1,
+                "spc": 0
+              },
+              "stress": -6,
+              "teach": null
+            },
+            "result_en": "A strange song stays in the heart.",
+            "result_ja": "ふしぎな 歌が 心に 残った"
+          }
+        ],
+        "gate": "Any",
+        "id": "spirits",
+        "scene_en": "The spirits turn in a ring.",
+        "scene_ja": "せいれいたちが 輪になって まわっている"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Find its home",
+            "label_ja": "おうちを さがしてあげる",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 50,
+              "mood": 0,
+              "nature": 3,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "Home safe! It leaves a shining stone.",
+            "result_ja": "ことりが おうちに 帰れた！ お礼に 光る石を くれた"
+          },
+          {
+            "label_en": "Watch over it",
+            "label_ja": "そっと 見守る",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 3,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "Its parent finds it at last.",
+            "result_ja": "親が 見つけに 来た"
+          }
+        ],
+        "gate": "Any",
+        "id": "bird",
+        "scene_en": "A small bird is crying, all alone.",
+        "scene_ja": "ことりが ひとりで 鳴いている"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Take its hand",
+            "label_ja": "手を 取る",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 2,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": "Konshin"
+            },
+            "result_en": "It teaches the wholehearted cast!",
+            "result_ja": "せいれいが こんしんの まほうを 教えてくれた！"
+          },
+          {
+            "label_en": "Bow in thanks",
+            "label_ja": "おじぎを する",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 3,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": -12,
+              "teach": null
+            },
+            "result_en": "Warmth spreads through the heart.",
+            "result_ja": "心が あたたかく なった"
+          }
+        ],
+        "gate": "GoodSide",
+        "id": "kind_spirit",
+        "scene_en": "A gentle spirit reaches out a hand.",
+        "scene_ja": "やさしい せいれいが 手を 差し伸べている"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Touch the mist",
+            "label_ja": "霧に 触れてみる",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 8,
+              "teach": "Dokukiba"
+            },
+            "result_en": "The black mist clings to the body…",
+            "result_ja": "黒い 霧が 体に まとわりついた…"
+          },
+          {
+            "label_en": "Poke it and run",
+            "label_ja": "いたずらして 逃げる",
+            "outcome": {
+              "fatigue": 5,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": -3,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "You stir the mist and run off laughing.",
+            "result_ja": "霧を かき回して 大笑いした"
+          }
+        ],
+        "gate": "BadSide",
+        "id": "murk",
+        "scene_en": "Black mist is rising.",
+        "scene_ja": "黒い 霧が 立ちのぼる"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Sing along",
+            "label_ja": "いっしょに 歌う",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 1,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": -8,
+              "teach": null
+            },
+            "result_en": "Your voices ring out; the mood lifts.",
+            "result_ja": "声が 森に 響いて 気分が 晴れた"
+          },
+          {
+            "label_en": "Listen closely",
+            "label_ja": "じっと 聞く",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 2,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "The song's power settles in.",
+            "result_ja": "歌の 力が 体に 宿った"
+          }
+        ],
+        "gate": "Any",
+        "id": "song",
+        "scene_en": "A song you know drifts from somewhere.",
+        "scene_ja": "どこからか 知っている 歌が 聞こえる"
+      },
+      {
+        "choices": [
+          {
+            "label_en": "Accept",
+            "label_ja": "勝負を 受ける",
+            "outcome": {
+              "fatigue": 12,
+              "happiness": 0,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 2,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 1
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "A serious bout! Both grow stronger.",
+            "result_ja": "本気の 勝負！ ふたりとも 力を つけた"
+          },
+          {
+            "label_en": "Laugh it off",
+            "label_ja": "笑って かわす",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 2,
+              "money": 0,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "The rival blinks, then laughs too.",
+            "result_ja": "ライバルが ぽかんとして 笑った"
+          },
+          {
+            "label_en": "Wager on it",
+            "label_ja": "お金で 勝負",
+            "outcome": {
+              "fatigue": 0,
+              "happiness": 1,
+              "hunger": 0,
+              "loyalty": 0,
+              "money": -30,
+              "mood": 0,
+              "nature": 0,
+              "stats": {
+                "atk": 0,
+                "def": 0,
+                "hp": 0,
+                "mp": 0,
+                "spc": 0
+              },
+              "stress": 0,
+              "teach": null
+            },
+            "result_en": "Luck was not with you… coins lost.",
+            "result_ja": "勝負は 時の 運… お金を 失った"
+          }
+        ],
+        "gate": "Any",
+        "id": "rival",
+        "scene_en": "A rival tamer challenges you!",
+        "scene_ja": "ライバルの 育成者が 勝負を 挑んできた！"
+      }
+    ],
+    "id": "creature_tamer",
+    "line": [
+      {
+        "glb": "assets/models/creature_tamer/goblin_light.glb",
+        "name_en": "Goblin",
+        "name_ja": "ゴブリン",
+        "scale": 0.6,
+        "tint": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "glb": "assets/models/creature_tamer/parasite_light.glb",
+        "name_en": "Parasite",
+        "name_ja": "パラサイト",
+        "scale": 1.0,
+        "tint": [
+          238,
+          230,
+          255
+        ]
+      },
+      {
+        "glb": "assets/models/creature_tamer/kachujin_light.glb",
+        "name_en": "Demon",
+        "name_ja": "デーモン",
+        "scale": 1.05,
+        "tint": [
+          255,
+          226,
+          205
+        ]
+      }
+    ],
+    "raising": {
+      "battle_round_cap": 12,
+      "bond_event_at": 10,
+      "bond_per_training": 3,
+      "camp_fatigue": 45,
+      "camp_fee": 600,
+      "camp_focus_chance_pct": 60,
+      "camp_gain_pct": 150,
+      "camp_learn_chance_pct": 65,
+      "camp_stress": 10,
+      "cheer_heal_pct": 15,
+      "cheer_max": 3,
+      "collapse_line": 100,
+      "eval_miss_penalty": 5,
+      "eval_rank_points": 25,
+      "eval_target_points": 20,
+      "eval_win_points": 15,
+      "event_chance_pct": 25,
+      "evo_adult_total": 95,
+      "evo_adult_week": 24,
+      "evo_young_total": 60,
+      "evo_young_week": 8,
+      "exam_semi_bump_pct": 10,
+      "factor_star2_at": 30,
+      "factor_star3_at": 50,
+      "fail_cap_pct": 50,
+      "fail_fatigue_pct": 50,
+      "fail_start": 40,
+      "festival_power_extra": 30,
+      "festival_prize": 1500,
+      "foe_skill_pct": 40,
+      "foe_technique_pct": 50,
+      "goal_evo_margin": 15,
+      "great_chance_pct": 12,
+      "great_mult": 2.0,
+      "hunger_enabled": false,
+      "hunger_gain_pct": 80,
+      "hunger_low_line": 1,
+      "inherit_stat_divisor": 10,
+      "loyalty_call_answer": 2,
+      "loyalty_great": 2,
+      "loyalty_tourney_win": 4,
+      "magic": {
+        "fatigue": 12,
+        "gain": {
+          "atk": 0,
+          "def": 0,
+          "hp": 0,
+          "mp": 0,
+          "spc": 3
+        },
+        "happiness": 0,
+        "hunger": 0,
+        "loyalty": 0,
+        "stress": 4
+      },
+      "magic_mp_cost": 3,
+      "marathon": {
+        "fatigue": 12,
+        "gain": {
+          "atk": 0,
+          "def": 0,
+          "hp": 3,
+          "mp": 0,
+          "spc": 0
+        },
+        "happiness": 0,
+        "hunger": 0,
+        "loyalty": 1,
+        "stress": 2
+      },
+      "meal_basic_decay": 2,
+      "meal_mid_decay": 1,
+      "meal_mid_gain_pct": 105,
+      "meal_mid_happiness": 1,
+      "meal_mid_price": 150,
+      "meal_mid_stress": -10,
+      "meal_mid_stress_drift": -2,
+      "meal_premium_decay": 1,
+      "meal_premium_gain_pct": 110,
+      "meal_premium_happiness": 2,
+      "meal_premium_mood": 1,
+      "meal_premium_price": 400,
+      "meal_premium_stress": -25,
+      "meal_premium_stress_drift": -4,
+      "meal_refill": 4,
+      "meditate": {
+        "fatigue": 4,
+        "gain": {
+          "atk": 0,
+          "def": 0,
+          "hp": 0,
+          "mp": 3,
+          "spc": 0
+        },
+        "happiness": 0,
+        "hunger": 0,
+        "loyalty": 0,
+        "stress": -10
+      },
+      "mood_mult_pct": [
+        80,
+        90,
+        100,
+        110,
+        120
+      ],
+      "nature_base": [
+        10,
+        0,
+        -10
+      ],
+      "nature_call_answer": 2,
+      "nature_call_miss": -3,
+      "nature_great": 2,
+      "nature_great_tilt": 6,
+      "nature_pinch_hp_pct": 30,
+      "nature_slack": -2,
+      "nature_slack_max_pct": 10,
+      "nature_trait_line": 20,
+      "nature_trait_mult_pct": 150,
+      "nature_variance": 30,
+      "official_extra": 20,
+      "official_prize": [
+        500,
+        900,
+        1400,
+        2000
+      ],
+      "open_consolation": 50,
+      "open_prize": [
+        300,
+        500,
+        800,
+        1200
+      ],
+      "open_round_bump_pct": 5,
+      "play_happiness": 1,
+      "play_loyalty": 2,
+      "play_per_week": 3,
+      "rank_power": [
+        50,
+        75,
+        105,
+        140
+      ],
+      "rest": {
+        "fatigue": -60,
+        "gain": {
+          "atk": 0,
+          "def": 0,
+          "hp": 0,
+          "mp": 0,
+          "spc": 0
+        },
+        "happiness": 0,
+        "hunger": 0,
+        "loyalty": 0,
+        "stress": -40
+      },
+      "skill_cast_extra_mp": 2,
+      "skill_cast_mult_pct": 150,
+      "skill_cost": [
+        80,
+        100,
+        120,
+        60,
+        80,
+        100,
+        120
+      ],
+      "skill_counter_mult_pct": 50,
+      "skill_counter_pct": 30,
+      "skill_double_mult_pct": 50,
+      "skill_double_pct": 25,
+      "skill_first_mult_pct": 60,
+      "skill_guard_pct": 30,
+      "skill_guard_rounds": 2,
+      "skill_heal_line_pct": 30,
+      "skill_heal_pct": 25,
+      "skill_poison_pct": 25,
+      "skill_poison_pct_hp": 6,
+      "skill_poison_ticks": 3,
+      "sp_great_extra": 10,
+      "sp_tourney_win": 30,
+      "sp_train": 10,
+      "sparring": {
+        "fatigue": 16,
+        "gain": {
+          "atk": 2,
+          "def": 2,
+          "hp": 0,
+          "mp": 0,
+          "spc": 0
+        },
+        "happiness": 0,
+        "hunger": 0,
+        "loyalty": 1,
+        "stress": 6
+      },
+      "start_care": {
+        "fatigue": 0,
+        "happiness": 3,
+        "hunger": 3,
+        "loyalty": 30,
+        "mistakes": 0,
+        "stress": 0
+      },
+      "start_money": 300,
+      "start_stats": {
+        "atk": 8,
+        "def": 8,
+        "hp": 14,
+        "mp": 10,
+        "spc": 8
+      },
+      "stat_up_gain": 1,
+      "stat_up_price": 600,
+      "stress_line": 60,
+      "supporter_gain_pct": 50,
+      "tactics_loyalty_line": 40,
+      "technique_buff_actions": 2,
+      "technique_buff_pct": 30,
+      "technique_cooldown": [
+        3,
+        3,
+        3,
+        4,
+        4,
+        4,
+        2,
+        4
+      ],
+      "technique_damage_pct": [
+        160,
+        70,
+        180,
+        110,
+        0,
+        130,
+        90,
+        0
+      ],
+      "technique_drain_pct": 50,
+      "technique_finisher_line_pct": 40,
+      "technique_finisher_pct": 220,
+      "technique_heal_line_pct": 50,
+      "technique_heal_pct": 25,
+      "technique_mp_cost": [
+        0,
+        0,
+        5,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tired_line": 70,
+      "title_kind_nature": 60,
+      "title_legend_at": 260,
+      "title_master_at": 190,
+      "title_skilled_at": 120,
+      "tourney_fatigue": 20,
+      "tourney_technique_chance_pct": 15,
+      "tourney_win_stress": -30
+    },
+    "seed": 7,
+    "supporters": [
+      {
+        "glb": "assets/models/creature_tamer/supporter_mage.glb",
+        "id": "mage",
+        "name_en": "Meiji",
+        "name_ja": "メイジ",
+        "role_en": "the mage",
+        "role_ja": "魔法使い"
+      },
+      {
+        "glb": "assets/models/creature_tamer/supporter_priest.glb",
+        "id": "priest",
+        "name_en": "Purisu",
+        "name_ja": "プリス",
+        "role_en": "the healer",
+        "role_ja": "いやしの ひと"
+      },
+      {
+        "glb": "assets/models/creature_tamer/supporter_jester.glb",
+        "id": "jester",
+        "name_en": "Jesu",
+        "name_ja": "ジェス",
+        "role_en": "the festival guide",
+        "role_ja": "祭りの 案内"
+      },
+      {
+        "glb": "assets/models/creature_tamer/supporter_blacksmith.glb",
+        "id": "blacksmith",
+        "name_en": "Tetsu",
+        "name_ja": "テツ",
+        "role_en": "the blacksmith",
+        "role_ja": "かじや"
+      }
+    ],
+    "targets": [
+      {
+        "kind": "Open",
+        "label_en": "the Prize Cup",
+        "label_ja": "賞金大会",
+        "week": 6
+      },
+      {
+        "kind": "Official",
+        "label_en": "the Rank Exam",
+        "label_ja": "しょうだん しけん",
+        "week": 12
+      },
+      {
+        "kind": "Open",
+        "label_en": "the Prize Cup",
+        "label_ja": "賞金大会",
+        "week": 24
+      },
+      {
+        "kind": "Official",
+        "label_en": "the Rank Exam",
+        "label_ja": "しょうだん しけん",
+        "week": 36
+      },
+      {
+        "kind": "Festival",
+        "label_en": "the Forest Festival",
+        "label_ja": "森の祭り",
+        "week": 47
+      }
+    ],
+    "title": "Creature Tamer"
+  },
+  "genre": "creature_tamer",
+  "version": 1
+}
