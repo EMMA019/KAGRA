@@ -57,6 +57,7 @@ license. Assets under other terms (paid, EULA, restricted) are never committed; 
 | [Poly Haven photoreal forest models (forest_fps_dark)](https://polyhaven.com) | Poly Haven | CC0-1.0 | not required | `assets/models/forest_fps_dark/ph_fir_tree.glb`, `assets/models/forest_fps_dark/ph_fir_tree_foliage.glb` … |
 | [Poly Haven garden models, full PBR (garden_demo)](https://polyhaven.com/models) | Poly Haven | CC0-1.0 | not required | `assets/models/garden_demo/fir_tree_01.glb`, `assets/models/garden_demo/island_tree_02.glb` … |
 | [Poly Haven ground textures (forest_fps_dark)](https://polyhaven.com) | Poly Haven | CC0-1.0 | not required | `assets/textures/forest_fps_dark/ground_forest.png`, `assets/textures/forest_fps_dark/ground_dirt.png` … |
+| [Poly Haven HDRI moonlit_golf (survivor_arena env)](https://polyhaven.com/a/moonlit_golf) | Poly Haven | CC0-1.0 | not required | `assets/textures/survivor_arena/env_cube.kcube` |
 | [Poly Haven HDRI sunny_vondelpark (garden_demo env)](https://polyhaven.com/a/sunny_vondelpark) | Poly Haven | CC0-1.0 | not required | `assets/textures/garden_demo/env_vondelpark.png` |
 | [Poly Haven props (31 models)](https://polyhaven.com/models) | Poly Haven contributors (per model, see credits) | CC0-1.0 | not required | `assets/library/polyhaven/props/**` |
 | [Poly Haven sky plates (Kloppenheim 02, Moonless Golf)](https://polyhaven.com/license) | Poly Haven | CC0-1.0 | not required | `assets/diamond_days/sky_day.png`, `assets/diamond_days/sky_night.png` |
