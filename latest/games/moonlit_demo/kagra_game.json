@@ -1,0 +1,7 @@
+{
+  "title": "Moonlit Swarm (Demo)",
+  "version": "0.1.0",
+  "slug": "moonlit_demo",
+  "entry": "examples/moonlit_demo_minimal.py",
+  "world": "kagra-shared/tests/fixtures/moonlit_demo_world.json"
+}

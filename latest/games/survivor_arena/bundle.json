@@ -286,6 +286,11 @@
       "v": "d018dae3d1"
     },
     {
+      "path": "assets/textures/survivor_arena/env_cube.kcube",
+      "url": "assets/textures/survivor_arena/env_cube.kcube",
+      "v": "2d41a7d2a3"
+    },
+    {
       "path": "assets/textures/survivor_arena/floor.png",
       "url": "assets/textures/survivor_arena/floor.png",
       "v": "9a78ff7e3a"
@@ -613,5 +618,5 @@
       "max": "high"
     }
   },
-  "build": "b94d649105b3"
+  "build": "54f4219b72c3"
 }
