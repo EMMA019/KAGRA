@@ -12,11 +12,23 @@ games already proved, so the second game in a genre is mostly data.
 
 https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
 
+**city_action, running on the same engine at its highest quality tier** —
+a night street lit by an image-based environment, with soft shadows,
+screen-space ambient occlusion and temporal anti-aliasing, all switched on
+by the kit's data alone:
+
+[Watch: city_action gameplay clip (16 s, MP4)](docs/media/city_gameplay_readme.mp4)
+
 ## Play
 
 Every game runs in the browser — no install:
 
 **https://emma019.github.io/KAGRA/latest/**
+
+**Moonlit Swarm — playable demo:**
+https://emma019.github.io/KAGRA/pr/000/play.html?game=survivor_arena
+(the first title built on this engine, playable start to finish in your
+browser; also live on CrazyGames)
 
 Shipped and in-progress titles include **Moonlit Swarm** (arena survivor,
 live on CrazyGames), **Diamond Days** (high-school baseball manager),

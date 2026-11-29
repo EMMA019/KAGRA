@@ -11,11 +11,22 @@
 
 https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
 
+**同じエンジンで動く city_action、最高品質ティアの描画** —
+夜の街をイメージベースの環境光で照らし、柔らかい影・SSAO・TAA を、
+キットのデータ宣言だけで有効にしたもの:
+
+[動画: city_action ゲームプレイ（16 秒、MP4）](docs/media/city_gameplay_readme.mp4)
+
 ## 遊ぶ
 
 全ゲームがブラウザで動きます（インストール不要）:
 
 **https://emma019.github.io/KAGRA/latest/**
+
+**Moonlit Swarm — 遊べるデモ:**
+https://emma019.github.io/KAGRA/pr/000/play.html?game=survivor_arena
+（このエンジンで最初に作ったタイトル。ブラウザでそのまま遊べます。
+CrazyGames でも公開中）
 
 公開中・制作中のタイトル: **Moonlit Swarm**（アリーナサバイバー、CrazyGames で
 公開中）、**Diamond Days（白球デイズ）**（高校野球マネージャー）、**HOP-BEAT**
