@@ -271,8 +271,8 @@ def test_quality_js_is_a_site_script_in_the_preview_and_in_a_portal_zip(tmp_path
     (pkg / "kagra_shared_bg.wasm").write_bytes(b"\0asm\1\0\0\0" + os.urandom(512))
     zout = tmp_path / "zip"
     assert pp.main(["--pkg", str(pkg), "--out", str(zout), "--keep-tree"]) == 0
-    assert (zout / "neon_cat" / "quality.js").is_file()
-    assert 'src="./quality.js"' in (zout / "neon_cat" / "index.html").read_text(encoding="utf-8")
+    assert (zout / "survivor_arena" / "quality.js").is_file()
+    assert 'src="./quality.js"' in (zout / "survivor_arena" / "index.html").read_text(encoding="utf-8")
     for z in zout.glob("*.zip"):
         with zipfile.ZipFile(z) as zf:
             assert "quality.js" in zf.namelist()

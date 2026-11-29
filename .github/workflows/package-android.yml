@@ -21,14 +21,14 @@ on:
       - "kagra-shared/**"
       - "mobile/android/**"
       - "pyproject.toml"
-      - "examples/platformer_minimal.py"
+      - "examples/survivor_arena_minimal.py"
   pull_request:
     paths: *package_android_paths
   workflow_dispatch:
     inputs:
       game:
         description: "Example or manifest (repo-relative)"
-        default: "examples/platformer_minimal.py"
+        default: "examples/survivor_arena_minimal.py"
         type: string
       sign_release:
         description: "assembleRelease with keystore secrets (see docs/distribution.md)"
@@ -82,7 +82,7 @@ jobs:
 
       - name: Package the example (debug-signed)
         env:
-          KAGRA_GAME: ${{ github.event_name == 'workflow_dispatch' && inputs.game || 'examples/platformer_minimal.py' }}
+          KAGRA_GAME: ${{ github.event_name == 'workflow_dispatch' && inputs.game || 'examples/survivor_arena_minimal.py' }}
         run: |
           set -eu
           if [ -z "${ANDROID_HOME:-}" ] && [ -n "${ANDROID_SDK_ROOT:-}" ]; then
@@ -132,7 +132,7 @@ jobs:
 
       # 16 KB ページ（Android 15+ / Pixel 10）と、APK 内の全 .so の DT_NEEDED。
       # llvm-readelf -d と ELF 文字列の両方で、'/' を含む NEEDED があれば落とす。
-      # 対象は dist/android の全 APK（platformer-debug.apk と kagra-dev-debug.apk）。
+      # 対象は dist/android の全 APK（survivor-arena debug APK と kagra-dev-debug.apk）。
       - name: Check 16 KB alignment and DT_NEEDED
         run: |
           set -eu

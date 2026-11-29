@@ -159,13 +159,14 @@ node_modules/
 # The public repo carries Moonlit Swarm (survivor_arena) as its only game.
 # Every other kit's manifest lives in the local workshop only. Ignore the
 # whole manifest class so a kit manifest can never be pushed again by
-# accident; the three negations are the manifests that stay public on
-# purpose (published game / new-kit template / the Pages-staged Lumen demo,
-# whose staging path is pinned by .github/workflows/pages.yml).
+# accident; the negations are the manifests that stay public on purpose
+# (published game / new-kit template / the Pages-staged Lumen demo /
+# the Moonlit Pages demo).
 games/*_minimal.json
 !games/neon_run_minimal.json
 !games/starter_minimal.json
 !games/survivor_arena_minimal.json
+!games/moonlit_demo_minimal.json
 # Asset roots dedicated to unpublished kits. Non-CC0 derivatives are kept
 # in these directories in the local workshop; they must never be committed.
 assets/audio/city_action/
