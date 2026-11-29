@@ -154,3 +154,35 @@ assets-private/
 
 # scripts/browser_smoke.mjs installs playwright locally
 node_modules/
+
+# --- Unpublished kits are local-only (owner ruling, 2026-11-29) ---
+# The public repo carries Moonlit Swarm (survivor_arena) as its only game.
+# Every other kit's manifest lives in the local workshop only. Ignore the
+# whole manifest class so a kit manifest can never be pushed again by
+# accident; the three negations are the manifests that stay public on
+# purpose (published game / new-kit template / the Pages-staged Lumen demo,
+# whose staging path is pinned by .github/workflows/pages.yml).
+games/*_minimal.json
+!games/neon_run_minimal.json
+!games/starter_minimal.json
+!games/survivor_arena_minimal.json
+# Asset roots dedicated to unpublished kits. Non-CC0 derivatives are kept
+# in these directories in the local workshop; they must never be committed.
+assets/audio/city_action/
+assets/audio/hop_beat/
+assets/bar/
+assets/diamond_days/
+assets/library/polyhaven/props/chess_set/
+assets/models/boss_hulk.glb
+assets/models/boss_mutant.glb
+assets/models/boss_warrok.glb
+assets/models/city/
+assets/models/forest_fps/
+assets/models/forest_fps_dark/
+assets/models/hop_beat/
+assets/models/neon_cat/
+assets/models/poses/
+assets/models/swat_sword.glb
+assets/textures/city_action/
+assets/textures/forest_fps_dark/
+assets/textures/neon_cat/

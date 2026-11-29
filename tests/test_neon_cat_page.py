@@ -77,6 +77,8 @@ def test_mission_wording_in_english(page):
 
 
 def test_page_wires_audio_missions_and_best():
+    if not (ROOT / "games/neon_cat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     html = PLAY.read_text(encoding="utf-8")
     assert "session.audioCuesJson()" in html
     for event in ("touchend", "pointerdown", "keydown"):
@@ -94,6 +96,8 @@ def test_page_wires_audio_missions_and_best():
 
 
 def test_preview_stages_every_audio_format():
+    if not (ROOT / "games/neon_cat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     src = (ROOT / "scripts/build_browser_preview.py").read_text(encoding="utf-8")
     assert '".wav", ".ogg", ".mp3"' in src
     manifest = json.loads((ROOT / "games/neon_cat_minimal.json").read_text(encoding="utf-8"))
@@ -152,6 +156,8 @@ def test_wall_texture_is_a_png_with_power_of_two_free_ratio():
 
 
 def test_page_passes_fx_and_steps_the_render_scale_down_when_frames_run_long():
+    if not (ROOT / "games/neon_cat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     src = PLAY.read_text(encoding="utf-8")
     # ?fx= reaches the dump as `fx` (the sim reads low / mid / high): the manifest allows it.
     page = json.loads((ROOT / "games/neon_cat_minimal.json").read_text(encoding="utf-8"))["page"]

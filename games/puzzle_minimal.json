@@ -1,7 +1,0 @@
-{
-  "title": "Push Puzzle",
-  "icon": "assets/icons/game_placeholder.png",
-  "version": "0.1.0",
-  "entry": "examples/puzzle_minimal.py",
-  "world": "kagra-shared/tests/fixtures/puzzle_world.json"
-}

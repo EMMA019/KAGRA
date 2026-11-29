@@ -561,6 +561,7 @@ fn local_metal(n: vec3<f32>, world: vec3<f32>, v: vec3<f32>, f0: vec3<f32>, roug
 
 // Tiny SH L1 / hemisphere. Colors come from the dump (the old studio pair when omitted).
 // No 4K HDR, no cubemap, no storage buffer.
+// ENV_IRRADIANCE_BEGIN (the cube module replaces this span — render::shader3d_cube_source)
 fn env_irradiance(n: vec3<f32>) -> vec3<f32> {
     if (g.env.x < 1e-4) {
         return vec3<f32>(0.0);
@@ -572,10 +573,12 @@ fn env_irradiance(n: vec3<f32>) -> vec3<f32> {
     let shx = vec3<f32>(0.06, 0.04, 0.02);
     return (sh0 + shy * n.y + shx * n.x) * g.env.x;
 }
+// ENV_IRRADIANCE_END
 
 // Specular IBL. The sample always runs (textureSampleLevel, uniform flow).
 // hemi_ground.w <= 0.5 mixes back to the SH, so an old dump is unchanged.
 // The strip is 64×64: 4 roughness rows of a lat-long (PMREM-style, texture_2d).
+// ENV_SPECULAR_BEGIN (the cube module replaces this span — render::shader3d_cube_source)
 fn env_specular(dir: vec3<f32>, rough: f32) -> vec3<f32> {
     let sh = env_irradiance(dir);
     let safe = select(vec3<f32>(0.0, 1.0, 0.0), dir, dot(dir, dir) > 1e-6);
@@ -594,6 +597,7 @@ fn env_specular(dir: vec3<f32>, rough: f32) -> vec3<f32> {
     let sampled = mix(a, b, fy) * g.env.x;
     return mix(sh, sampled, step(0.5, g.hemi_ground.w));
 }
+// ENV_SPECULAR_END
 
 // Directional sun. Depth compare (WebGL2 sampler2DShadow / WebGPU
 // texture_depth_2d). The sampler is nearest: linear filtering of

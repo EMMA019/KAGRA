@@ -204,6 +204,14 @@ pub struct WorldDoc {
     /// None = the SH specular, so an old dump does not change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env_map: Option<String>,
+    /// Prefiltered IBL cubemap (E1): a path to a `KGCUBE01` container
+    /// (cmgen-baked faces + roughness mip chain, see
+    /// [`EnvCubeData`]). When it resolves, the renderer samples the
+    /// cube for specular and diffuse env light instead of the strip /
+    /// SH terms. None = the historical env path, so an old dump does
+    /// not change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_cube: Option<String>,
     /// Register mesh bounds and drop props outside the camera. None / false
     /// draws every prop, which a tight dump camera used to rely on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1547,6 +1555,35 @@ impl WorldDoc {
         Some(strip)
     }
 
+    /// The declared IBL cubemap, parsed and shared, or None when
+    /// `env_cube` is omitted or the asset does not parse. Like
+    /// [`baked_env`](Self::baked_env), the answer is cached: compile
+    /// runs per frame and the payload is ~2 MB.
+    pub fn baked_env_cube(&self) -> Option<std::sync::Arc<EnvCubeData>> {
+        let spec = self
+            .env_cube
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?
+            .to_string();
+        thread_local! {
+            static LAST_CUBE: std::cell::RefCell<
+                Option<(String, Option<std::sync::Arc<EnvCubeData>>)>,
+            > = const { std::cell::RefCell::new(None) };
+        }
+        if let Some(hit) = LAST_CUBE.with(|l| {
+            l.borrow()
+                .as_ref()
+                .filter(|(k, _)| *k == spec)
+                .map(|(_, v)| v.clone())
+        }) {
+            return hit;
+        }
+        let cube = load_env_cube(&spec).map(std::sync::Arc::new);
+        LAST_CUBE.with(|l| *l.borrow_mut() = Some((spec, cube.clone())));
+        cube
+    }
+
     /// Probe walker `gltf` paths. Missing/parse failures are dump-visible;
     /// `compile_scene` still draws a skinned tpose, never a silent capsule.
     pub fn refresh_asset_status(&mut self) {
@@ -2006,7 +2043,15 @@ impl WorldDoc {
             shadow_pcss: self.shadow_pcss_enabled(),
             hemi_sky: self.hemi_sky_color(),
             hemi_ground: self.hemi_ground_color(),
-            env_pixels: self.baked_env(),
+            // A resolved IBL cubemap wins over the strip: the scene
+            // samples the cube for both env terms and the strip is
+            // never uploaded. An unresolvable cube spec degrades to
+            // the strip/SH path exactly as if undeclared.
+            env_pixels: match self.baked_env_cube() {
+                Some(_) => None,
+                None => self.baked_env(),
+            },
+            env_cube: self.baked_env_cube(),
             points: self.points.clone(),
             lines: self.lines.clone(),
             batches: b.finish(),
@@ -3466,6 +3511,78 @@ pub fn bake_env_strip(
         rgba[dst..dst + row.len()].copy_from_slice(row);
     }
     rgba
+}
+
+/// A baked IBL cubemap: cmgen-prefiltered faces with a roughness mip
+/// chain, in the `KGCUBE01` container the offline bake writes
+/// (hakoniwa-pc/pack_env_cube.py). Canonical shape only — face size
+/// [`ENV_CUBE_SIZE`], [`ENV_CUBE_LEVELS`] levels — so the shader's
+/// roughness-to-LOD mapping is a constant, not a per-scene value.
+/// Pixel layout: per level (largest first), the six faces in wgpu
+/// order (+X, −X, +Y, −Y, +Z, −Z), RGBA8 each, alpha 255.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvCubeData {
+    /// RGBA bytes for every level and face, in container order.
+    pub levels: Vec<Vec<u8>>,
+}
+
+pub const ENV_CUBE_SIZE: u32 = 256;
+pub const ENV_CUBE_LEVELS: u32 = 5;
+const ENV_CUBE_MAGIC: &[u8; 8] = b"KGCUBE01";
+
+impl EnvCubeData {
+    /// Face edge length of mip `level` (0 = full size).
+    pub fn level_size(level: u32) -> u32 {
+        ENV_CUBE_SIZE >> level
+    }
+
+    /// Strict parse: any deviation from the canonical container is
+    /// None (the caller degrades to the strip/SH env), never a
+    /// half-loaded cube.
+    pub fn parse(bytes: &[u8]) -> Option<EnvCubeData> {
+        if bytes.len() < 16 || &bytes[..8] != ENV_CUBE_MAGIC {
+            return None;
+        }
+        let size = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
+        let levels = u32::from_le_bytes(bytes[12..16].try_into().ok()?);
+        if size != ENV_CUBE_SIZE || levels != ENV_CUBE_LEVELS {
+            return None;
+        }
+        let mut rest = &bytes[16..];
+        let mut out = Vec::with_capacity(levels as usize);
+        for level in 0..levels {
+            let n = (Self::level_size(level) as usize).pow(2) * 6 * 4;
+            if rest.len() < n {
+                return None;
+            }
+            out.push(rest[..n].to_vec());
+            rest = &rest[n..];
+        }
+        if !rest.is_empty() {
+            return None;
+        }
+        Some(EnvCubeData { levels: out })
+    }
+}
+
+/// Load a `KGCUBE01` container through the same asset route the env
+/// PNG uses (mounted files on the web, filesystem on native).
+pub fn load_env_cube(spec: &str) -> Option<EnvCubeData> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return None;
+    }
+    let candidates = [
+        PathBuf::from(spec),
+        PathBuf::from(".").join(spec),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(spec),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(spec),
+    ];
+    let file = candidates.iter().find(|p| crate::assets::is_file(p))?;
+    let bytes = crate::assets::read_bytes(file).ok()?;
+    EnvCubeData::parse(&bytes)
 }
 
 fn equirect_row(
@@ -5051,6 +5168,69 @@ mod tests {
         let s = off.compile_scene(1.0);
         assert!(!s.tonemap);
         assert_eq!(s.ibl, 0.0);
+    }
+
+    #[test]
+    fn env_cube_container_parses_strictly() {
+        // A synthetic canonical container: header + per-level faces.
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"KGCUBE01");
+        bytes.extend_from_slice(&ENV_CUBE_SIZE.to_le_bytes());
+        bytes.extend_from_slice(&ENV_CUBE_LEVELS.to_le_bytes());
+        let mut total = 0usize;
+        for level in 0..ENV_CUBE_LEVELS {
+            let n = (EnvCubeData::level_size(level) as usize).pow(2) * 6 * 4;
+            total += n;
+            bytes.extend(std::iter::repeat_n(7u8, n));
+        }
+        assert_eq!(bytes.len(), 16 + total);
+        let cube = EnvCubeData::parse(&bytes).expect("canonical container parses");
+        assert_eq!(cube.levels.len(), ENV_CUBE_LEVELS as usize);
+        assert_eq!(
+            cube.levels.iter().map(Vec::len).sum::<usize>(),
+            total,
+            "every face of every level is present"
+        );
+        // Any deviation is a clean None, never a half cube.
+        let mut bad = bytes.clone();
+        bad[0] = b'X';
+        assert!(EnvCubeData::parse(&bad).is_none(), "bad magic");
+        assert!(
+            EnvCubeData::parse(&bytes[..bytes.len() - 1]).is_none(),
+            "truncated payload"
+        );
+        let mut extra = bytes.clone();
+        extra.push(0);
+        assert!(EnvCubeData::parse(&extra).is_none(), "trailing bytes");
+        let mut wrong_size = bytes.clone();
+        wrong_size[8..12].copy_from_slice(&128u32.to_le_bytes());
+        assert!(
+            EnvCubeData::parse(&wrong_size).is_none(),
+            "non-canonical size"
+        );
+        assert!(EnvCubeData::parse(&[]).is_none());
+    }
+
+    #[test]
+    fn env_cube_field_is_opt_in_and_omitted_when_unset() {
+        // A doc without env_cube serializes exactly as before E1 (the
+        // field is skipped), and its scene takes the strip/SH path.
+        let legacy: WorldDoc = serde_json::from_str(r#"{"version":1,"props":[]}"#).unwrap();
+        assert!(legacy.env_cube.is_none());
+        let json = serde_json::to_string(&legacy).unwrap();
+        assert!(
+            !json.contains("\"env_cube\""),
+            "unset env_cube stays out of the dump: {json}"
+        );
+        let scene = legacy.compile_scene(1.0);
+        assert!(scene.env_cube.is_none(), "no cube without the field");
+        // A declared but unresolvable cube degrades to the same
+        // no-cube scene (never a panic, never a half state).
+        let missing: WorldDoc =
+            serde_json::from_str(r#"{"version":1,"env_cube":"no/such/file.kcube","props":[]}"#)
+                .unwrap();
+        assert!(missing.baked_env_cube().is_none());
+        assert!(missing.compile_scene(1.0).env_cube.is_none());
     }
 
     #[test]

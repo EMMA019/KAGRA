@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Publish a preview tree onto the ``gh-pages`` branch.
 
-``--dest`` empty replaces the site root and keeps ``pr/``.
+``--dest`` empty replaces the site root and keeps ``pr/`` and ``moonlit/``.
 ``--dest pr/<number>`` replaces only that directory.
+``--dest moonlit`` replaces only the Moonlit demo tree (the durable demo
+path the README links to; root publishes preserve it like ``pr/``).
 ``--delete pr/<number>`` removes it.
 
 Root publishes also prune ``pr/`` to the newest few previews, in the same
@@ -24,20 +26,22 @@ from pathlib import Path
 
 
 def safe_dest(dest: str) -> str:
-    """Empty (site root) or ``pr/<digits>``."""
+    """Empty (site root), ``pr/<digits>``, or ``moonlit`` (the demo tree)."""
     text = dest.strip().strip("/")
     if not text:
         return ""
     parts = text.split("/")
     if any(part in {"", ".", ".."} for part in parts):
         raise SystemExit(f"bad dest: {dest!r}")
+    if parts == ["moonlit"]:
+        return text
     if len(parts) == 2 and parts[0] == "pr" and parts[1].isdigit():
         return text
-    raise SystemExit(f"dest must be empty or pr/<number>, got {dest!r}")
+    raise SystemExit(f"dest must be empty, pr/<number>, or moonlit, got {dest!r}")
 
 
 def apply_tree(work: Path, src: Path, dest: str) -> None:
-    """Copy ``src`` into ``work`` at ``dest``. Root updates keep ``pr/``."""
+    """Copy ``src`` into ``work`` at ``dest``. Root updates keep ``pr/`` and ``moonlit/``."""
     dest = safe_dest(dest)
     if dest:
         target = work.joinpath(*dest.split("/"))
@@ -46,7 +50,7 @@ def apply_tree(work: Path, src: Path, dest: str) -> None:
         _copy_into(src, target)
     else:
         for child in list(work.iterdir()):
-            if child.name in {".git", "pr"}:
+            if child.name in {".git", "pr", "moonlit"}:
                 continue
             if child.is_dir():
                 shutil.rmtree(child)
@@ -279,7 +283,7 @@ def _commit_and_push(work: Path, remote: str, token: str, dest: str, delete: boo
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Publish the preview to gh-pages")
     parser.add_argument("--src", default="dist/preview")
-    parser.add_argument("--dest", default="", help="empty for /, or pr/<number>")
+    parser.add_argument("--dest", default="", help="empty for /, pr/<number>, or moonlit")
     parser.add_argument("--delete", action="store_true")
     parser.add_argument(
         "--only-if-missing",

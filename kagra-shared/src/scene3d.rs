@@ -764,6 +764,10 @@ pub struct Scene3D {
     pub hemi_ground: [f32; 3],
     /// 64×64 linear RGBA prefiltered lat-long (4 roughness rows). None = SH specular.
     pub env_pixels: Option<Vec<u8>>,
+    /// Baked IBL cubemap (E1): prefiltered faces + roughness mip
+    /// chain. When present it replaces both env terms (specular and
+    /// diffuse) and `env_pixels` stays None. None = the strip/SH path.
+    pub env_cube: Option<std::sync::Arc<crate::world_doc::EnvCubeData>>,
     /// Camera-facing point sprites. The renderer draws them after the meshes.
     pub points: Vec<crate::strokes::PointCloud>,
     /// Screen-space fat lines. The renderer draws them after the meshes.
@@ -799,6 +803,7 @@ impl Default for Scene3D {
             hemi_sky: [0.48, 0.56, 0.78],
             hemi_ground: [0.42, 0.30, 0.18],
             env_pixels: None,
+            env_cube: None,
             points: Vec::new(),
             lines: Vec::new(),
             batches: Vec::new(),

@@ -166,16 +166,18 @@ def stage_web(repo: Path, manifest, dest: Path, *, include_wasm: bool) -> list[s
     return rels
 
 
-LATEST_ENTRIES = ("neon_cat", "meteor_cat")
+# No short entry pages: unpublished kits are local-only (owner ruling
+# 2026-11-29), and the one published game (Moonlit Swarm) is staged by its
+# own route. Entry pages for unpublished kits must not be written.
+LATEST_ENTRIES = ()
 
 
 def stage_latest(out: Path) -> None:
     """Stage every game's browser preview at ``<out>/latest`` and short entry pages.
 
-    The root ``play.html`` is the Lumen demo. ``latest/play.html?game=neon_cat``
+    The root ``play.html`` is the Lumen demo. ``latest/play.html?game=<slug>``
     is the stable address of a game on the hosted site (the same page the PR
-    previews serve), and ``neon_cat.html`` / ``?game=<slug>`` on the root
-    forward to it. ``corridor.html`` and ``crest.html`` are untouched.
+    previews serve). ``corridor.html`` and ``crest.html`` are untouched.
     """
     sys.path.insert(0, str(ROOT / "scripts"))
     import build_browser_preview

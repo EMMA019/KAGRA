@@ -29,6 +29,8 @@ GAMES = ("neon_cat_minimal", "meteor_cat_minimal")
 @pytest.mark.parametrize("game", GAMES)
 def test_baked_world_matches_the_manifest_overrides(game):
     # Rebake with: python examples/<game>.py --bake
+    if not (ROOT / f"games/{game}.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     manifest = json.loads((ROOT / f"games/{game}.json").read_text(encoding="utf-8"))
     baked = json.loads((ROOT / manifest["world"]).read_text(encoding="utf-8"))
     spec = GameSpec.from_overrides(manifest["game"])
@@ -443,6 +445,8 @@ def test_fx_formats_and_silence_are_allowed():
 
 
 def test_meteor_cat_keeps_its_own_look():
+    if not (ROOT / "games/meteor_cat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     manifest = json.loads((ROOT / "games/meteor_cat_minimal.json").read_text(encoding="utf-8"))
     game = GameSpec.from_overrides(manifest["game"]).to_dict()
     assert game["atmosphere"]["enabled"] is False and game["missions"]["enabled"] is False

@@ -1,5 +1,8 @@
 # 安定版は gh-pages のルート。Lumen の play.html が既定（world.json は neon_run）。
 # pr/<number>/ は Preview が足す。ここはルートだけ差し替え、pr/ は残す。
+# moonlit/ は Moonlit Swarm デモの恒久ツリー（デモ単独のツリー、入口は
+# play.html?game=moonlit_demo。他のゲームのデータは入らない）。
+# ルート差し替えでも消さず、毎回ここで更新する。
 # 配信そのものは pages-deploy.yml が木全体を artifact にする。
 # dist/web だけを Pages に上げると /pr/ が消える。
 
@@ -45,6 +48,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: python scripts/publish_preview_pages.py --src dist/web --dest ""
+
+      - name: Stage the Moonlit demo tree (demo only, no other game)
+        run: python scripts/build_browser_preview.py --out dist/moonlit-demo --require-pkg --only moonlit_demo
+
+      - name: Publish the Moonlit demo tree, keeping the root
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python scripts/publish_preview_pages.py --src dist/moonlit-demo --dest moonlit
 
       - name: Ask master to deploy the full tree
         env:

@@ -30,6 +30,8 @@ def test_pages_base_keeps_repo_case():
 
 
 def test_preview_links_every_browser_genre(tmp_path: Path):
+    if not (ROOT / "games/platformer_minimal.json").is_file() or not (ROOT / "games/neon_cat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     catalog = preview.build_preview(ROOT, tmp_path / "site", pkg=None, require_pkg=False)
     games = {g["slug"]: g for g in catalog["games"]}
     assert games["platformer"]["browser"] is True
@@ -174,6 +176,10 @@ def test_pages_and_previews_share_one_tree():
     # workflow runs package_web --build-wasm, which stages it (no workflow change).
     assert "package_web.py --game examples/neon_run_minimal.py --build-wasm" in pages_yml
     assert "--no-latest" not in pages_yml
+    # The durable Moonlit demo tree is rebuilt demo-only and republished
+    # on every master publish, at its own gh-pages dest.
+    assert "--only moonlit_demo" in pages_yml
+    assert "--src dist/moonlit-demo --dest moonlit" in pages_yml
     assert "actions/upload-pages-artifact" not in pages_yml
     preview_yml = (ROOT / ".github/workflows/preview.yml").read_text(encoding="utf-8")
     assert "branches: [master, main]" not in preview_yml
@@ -193,10 +199,46 @@ def test_pages_and_previews_share_one_tree():
 def test_dest_rejects_escape():
     assert pages.safe_dest("") == ""
     assert pages.safe_dest("pr/12") == "pr/12"
+    assert pages.safe_dest("moonlit") == "moonlit"
     with pytest.raises(SystemExit):
         pages.safe_dest("../secrets")
     with pytest.raises(SystemExit):
         pages.safe_dest("pr/12/extra")
+    with pytest.raises(SystemExit):
+        pages.safe_dest("moonlit/extra")
+
+
+def test_preview_only_stages_a_single_game(tmp_path: Path):
+    catalog = preview.build_preview(
+        ROOT, tmp_path / "site", pkg=None, require_pkg=False, only_slugs=["moonlit_demo"]
+    )
+    assert [g["slug"] for g in catalog["games"]] == ["moonlit_demo"]
+    staged = sorted(p.name for p in (tmp_path / "site" / "games").iterdir())
+    assert staged == ["moonlit_demo"]
+    index = (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
+    assert "moonlit_demo" in index
+    assert "city_action" not in index
+
+
+def test_root_publish_keeps_moonlit(tmp_path: Path):
+    work = tmp_path / "gh-pages"
+    (work / "moonlit").mkdir(parents=True)
+    (work / "moonlit" / "play.html").write_text("demo", encoding="utf-8")
+    (work / "index.html").write_text("old", encoding="utf-8")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "index.html").write_text("new", encoding="utf-8")
+    (src / "play.html").write_text("play", encoding="utf-8")
+    pages.apply_tree(work, src, "")
+    assert (work / "moonlit" / "play.html").read_text(encoding="utf-8") == "demo"
+    assert (work / "index.html").read_text(encoding="utf-8") == "new"
+    # A moonlit publish replaces only the demo tree.
+    pages.apply_tree(work, src, "moonlit")
+    assert (work / "moonlit" / "play.html").read_text(encoding="utf-8") == "play"
+    assert (work / "index.html").read_text(encoding="utf-8") == "new"
+    pages.delete_tree(work, "moonlit")
+    assert not (work / "moonlit").exists()
+    assert (work / "index.html").read_text(encoding="utf-8") == "new"
 
 
 def test_dev_shell_is_a_separate_debug_app():
@@ -259,6 +301,8 @@ def test_root_play_html_forwards_other_games_only_on_the_hosted_site():
 
 
 def test_entry_pages_forward_to_latest(tmp_path: Path):
+    if not (ROOT / "games/neon_cat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("write_entry_pages", ROOT / "scripts/write_entry_pages.py")
@@ -279,10 +323,12 @@ def test_entry_pages_forward_to_latest(tmp_path: Path):
 def test_package_web_stages_latest_with_the_wasm_build_only():
     src = (ROOT / "scripts/package_web.py").read_text(encoding="utf-8")
     assert "if args.build_wasm and not args.no_latest:" in src
-    assert 'LATEST_ENTRIES = ("neon_cat", "meteor_cat")' in src
+    assert 'LATEST_ENTRIES = ()' in src
 
 
 def test_a_game_that_names_its_audio_packs_does_not_ship_every_clip():
+    if not (ROOT / "games" / "neon_cat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     """Moonlit Swarm names its packs: its bundle holds what its world uses, not other games' music."""
     manifest = dist.load_manifest(ROOT / "games" / "survivor_arena_minimal.json", ROOT)
     files = {p.relative_to(ROOT.resolve()).as_posix() for p in preview._preview_assets(ROOT, manifest)}

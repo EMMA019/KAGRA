@@ -318,6 +318,18 @@ pub struct Renderer {
     /// Sampler paired with `env_view` in every group-3 bind.
     env_sampler: wgpu::Sampler,
     env_bind: wgpu::BindGroup,
+    /// Kept so the E1 cube pipeline layout can be assembled lazily
+    /// (it needs groups 0–2 unchanged).
+    globals_layout: wgpu::BindGroupLayout,
+    shadow_layout: wgpu::BindGroupLayout,
+    /// The linear scene target format the 3D pipelines render into.
+    frame_format: wgpu::TextureFormat,
+    /// E1 cubemap env state, built on the first cube scene.
+    env_cube_state: Option<CubeEnv>,
+    /// The cube counterpart of `env_depth_bind` for the water pass
+    /// (kept apart from `CubeEnv` so the water block can rebuild it
+    /// while pipeline references into the cube state are live).
+    env_cube_depth_bind: Option<(u32, u32, wgpu::BindGroup)>,
     /// Seconds for shader env.z (water scroll). Frame accum, not Instant (wasm).
     elapsed: f32,
     /// Threshold bloom: linear-HDR frame → extract/blur → composite → target.
@@ -373,6 +385,419 @@ struct TimestampClock {
     query: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     staging: wgpu::Buffer,
+}
+
+/// The six 3D pipelines that share `layout3d`: one builder for the
+/// strip env set and the E1 cubemap set, so the two can never drift
+/// apart in culling, depth state or targets — only the shader module
+/// and the pipeline layout (the group-3 env dimension) differ.
+struct PipeSet3d {
+    main: wgpu::RenderPipeline,
+    nocull: wgpu::RenderPipeline,
+    depth: wgpu::RenderPipeline,
+    sky: wgpu::RenderPipeline,
+    outline: wgpu::RenderPipeline,
+    water: wgpu::RenderPipeline,
+}
+
+/// The 3D vertex layouts, as owned arrays: assemble() builds the
+/// shadow pipelines from them and build_3d_pipelines() the scene
+/// pipelines, from these single definitions.
+fn mesh_attrs_3d() -> [wgpu::VertexAttribute; 5] {
+    wgpu::vertex_attr_array![
+        0 => Float32x3,
+        1 => Float32x3,
+        8 => Float32x2,
+        13 => Float32x4,
+        14 => Float32x4,
+    ]
+}
+
+fn inst_attrs_3d() -> [wgpu::VertexAttribute; 11] {
+    [
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 0,
+            shader_location: 2,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 16,
+            shader_location: 3,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 32,
+            shader_location: 4,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 48,
+            shader_location: 5,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 64,
+            shader_location: 6,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 80,
+            shader_location: 7,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 96,
+            shader_location: 9,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 112,
+            shader_location: 10,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 128,
+            shader_location: 11,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 144,
+            shader_location: 12,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32,
+            offset: 160,
+            shader_location: 15,
+        },
+    ]
+}
+
+fn vertex_buffers_3d<'a>(
+    mesh_attrs: &'a [wgpu::VertexAttribute],
+    inst_attrs: &'a [wgpu::VertexAttribute],
+) -> [Option<wgpu::VertexBufferLayout<'a>>; 2] {
+    [
+        Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<crate::scene3d::Vertex3>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: mesh_attrs,
+        }),
+        Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<InstanceRaw>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: inst_attrs,
+        }),
+    ]
+}
+
+fn build_3d_pipelines(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    frame_format: wgpu::TextureFormat,
+) -> PipeSet3d {
+    let mesh_attrs = mesh_attrs_3d();
+    let inst_attrs = inst_attrs_3d();
+    let vertex_buffers = vertex_buffers_3d(&mesh_attrs, &inst_attrs);
+    let depth_color_target = [Some(wgpu::ColorTargetState {
+        format: frame_format,
+        blend: None,
+        write_mask: wgpu::ColorWrites::ALL,
+    })];
+    // 3D は線形フレームへ（トーンは bloom composite が適用）。
+    // 2 枚目はエミッシブマスク。8bit ブルームが読む。HDR 抽出は無視する。
+    // フォーマットはフレームと揃える（WebGL2 の MRT は混在に弱い）。
+    let scene_target = wgpu::ColorTargetState {
+        format: frame_format,
+        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+        write_mask: wgpu::ColorWrites::ALL,
+    };
+    let hdr_target = [Some(scene_target.clone()), Some(scene_target)];
+
+    let main = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("kagra-shared 3d pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &vertex_buffers,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &hdr_target,
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let nocull = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("kagra-shared 3d pipeline nocull"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &vertex_buffers,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &hdr_target,
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("kagra-shared depth prepass"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &vertex_buffers,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_depth"),
+            compilation_options: Default::default(),
+            targets: &depth_color_target,
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("kagra-shared sky pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &vertex_buffers,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &hdr_target,
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let outline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("kagra-shared outline pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_outline"),
+            compilation_options: Default::default(),
+            buffers: &vertex_buffers,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_outline"),
+            compilation_options: Default::default(),
+            targets: &hdr_target,
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Front),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    // Clear water: fs_main again, but alpha-blended over the
+    // finished opaque frame and depth-tested without writing, so
+    // the bed and banks stay the depth authority. No cull: a
+    // stream plane can be authored either winding.
+    let water = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("kagra-shared water pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &vertex_buffers,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &hdr_target,
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    PipeSet3d {
+        main,
+        nocull,
+        depth,
+        sky,
+        outline,
+        water,
+    }
+}
+
+/// The cubemap variant of the 3D shader (E1): the same source with
+/// the group-3 env texture declared as a cube and the two env terms
+/// replaced by cube samples. The replacements are anchored on
+/// markers in shader3d.wgsl and asserted to land exactly once, so a
+/// shader edit that moves the env terms fails loudly here instead of
+/// silently shipping the strip path in cube clothing. Diffuse comes
+/// from the roughest prefiltered mip (the cmgen chain's last level),
+/// specular from `rough * (levels - 1)` — the canonical container is
+/// 256² × 5 levels (world_doc::ENV_CUBE_*).
+fn shader3d_cube_source() -> String {
+    let src = include_str!("shader3d.wgsl");
+    let src = src.replacen(
+        "var env_tex: texture_2d<f32>;",
+        "var env_tex: texture_cube<f32>;",
+        1,
+    );
+    let src = replace_span(
+        &src,
+        "// ENV_IRRADIANCE_BEGIN",
+        "// ENV_IRRADIANCE_END",
+        "// Cubemap IBL (E1): diffuse from the roughest prefiltered mip\n\
+         // of the baked cube — the same environment the specular reads,\n\
+         // so the scene's light is coherent.\n\
+         fn env_irradiance(n: vec3<f32>) -> vec3<f32> {\n\
+         \u{20}   if (g.env.x < 1e-4) {\n\
+         \u{20}       return vec3<f32>(0.0);\n\
+         \u{20}   }\n\
+         \u{20}   let safe = select(vec3<f32>(0.0, 1.0, 0.0), n, dot(n, n) > 1e-6);\n\
+         \u{20}   return textureSampleLevel(env_tex, env_samp, normalize(safe), 4.0).rgb * g.env.x;\n\
+         }",
+    );
+    replace_span(
+        &src,
+        "// ENV_SPECULAR_BEGIN",
+        "// ENV_SPECULAR_END",
+        "// Cubemap IBL (E1): prefiltered specular — roughness picks the\n\
+         // mip of the cmgen chain (lod = rough * (levels - 1)).\n\
+         fn env_specular(dir: vec3<f32>, rough: f32) -> vec3<f32> {\n\
+         \u{20}   let safe = select(vec3<f32>(0.0, 1.0, 0.0), dir, dot(dir, dir) > 1e-6);\n\
+         \u{20}   let lod = clamp(rough, 0.0, 1.0) * 4.0;\n\
+         \u{20}   return textureSampleLevel(env_tex, env_samp, normalize(safe), lod).rgb * g.env.x;\n\
+         }",
+    )
+}
+
+/// Replace the text strictly between the `begin` and `end` marker
+/// lines (markers excluded) with `body`. Panics unless each marker
+/// appears exactly once, in order — a moved anchor is a build-time
+/// bug, not a runtime condition.
+fn replace_span(src: &str, begin: &str, end: &str, body: &str) -> String {
+    assert_eq!(src.matches(begin).count(), 1, "span begin anchor: {begin}");
+    assert_eq!(src.matches(end).count(), 1, "span end anchor: {end}");
+    let b = src.find(begin).unwrap();
+    let body_start = src[b..].find('\n').map(|i| b + i + 1).unwrap_or(src.len());
+    let e = src.find(end).unwrap();
+    assert!(body_start <= e, "span anchors out of order: {begin}");
+    let mut out = String::with_capacity(src.len());
+    out.push_str(&src[..body_start]);
+    out.push_str(body);
+    out.push('\n');
+    out.push_str(&src[e..]);
+    out
+}
+
+/// Lazily built cubemap env state (E1): the cube pipelines, the
+/// group-3 layout with a Cube view, and the uploaded texture. Built
+/// on the first frame a scene supplies a cube, so renderers that
+/// never meet one pay nothing and never compile the cube shader.
+struct CubeEnv {
+    /// Identity of the baked data this state was built from (the
+    /// doc cache's Arc address — stable while the doc caches it).
+    key: usize,
+    pipes: PipeSet3d,
+    bind_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    view: wgpu::TextureView,
+    bind: wgpu::BindGroup,
+}
+
+impl std::fmt::Debug for CubeEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CubeEnv").field("key", &self.key).finish()
+    }
 }
 
 impl Renderer {
@@ -1177,288 +1602,17 @@ impl Renderer {
         // UV is location 8 so instance locations 2..7 stay put (WebGL2 / no base_instance).
         // Location 9 is MToon shade+toony at offset 96 (16-byte aligned).
         // 13 = linear vertex color, 14 = tangent. Offsets follow Vertex3 (64 bytes).
-        let mesh_attrs = wgpu::vertex_attr_array![
-            0 => Float32x3,
-            1 => Float32x3,
-            8 => Float32x2,
-            13 => Float32x4,
-            14 => Float32x4,
-        ];
-        let inst_attrs = [
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 0,
-                shader_location: 2,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 16,
-                shader_location: 3,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 32,
-                shader_location: 4,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 48,
-                shader_location: 5,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 64,
-                shader_location: 6,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 80,
-                shader_location: 7,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 96,
-                shader_location: 9,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 112,
-                shader_location: 10,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 128,
-                shader_location: 11,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 144,
-                shader_location: 12,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32,
-                offset: 160,
-                shader_location: 15,
-            },
-        ];
-        let vertex_buffers = [
-            Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<crate::scene3d::Vertex3>() as wgpu::BufferAddress,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &mesh_attrs,
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<InstanceRaw>() as wgpu::BufferAddress,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &inst_attrs,
-            }),
-        ];
+        let mesh_attrs = mesh_attrs_3d();
+        let inst_attrs = inst_attrs_3d();
+        let vertex_buffers = vertex_buffers_3d(&mesh_attrs, &inst_attrs);
 
-        // 3D は線形フレームへ（トーンは bloom composite が適用）。
-        // 2 枚目はエミッシブマスク。8bit ブルームが読む。HDR 抽出は無視する。
-        // フォーマットはフレームと揃える（WebGL2 の MRT は混在に弱い）。
-        let scene_target = wgpu::ColorTargetState {
-            format: frame_format,
-            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-            write_mask: wgpu::ColorWrites::ALL,
-        };
-        let hdr_target = [Some(scene_target.clone()), Some(scene_target)];
-
-        let pipeline3d = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("kagra-shared 3d pipeline"),
-            layout: Some(&layout3d),
-            vertex: wgpu::VertexState {
-                module: &shader3d,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &vertex_buffers,
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader3d,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &hdr_target,
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: Some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        let pipeline_nocull = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("kagra-shared 3d pipeline nocull"),
-            layout: Some(&layout3d),
-            vertex: wgpu::VertexState {
-                module: &shader3d,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &vertex_buffers,
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader3d,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &hdr_target,
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        let depth_color_target = [Some(wgpu::ColorTargetState {
-            format: frame_format,
-            blend: None,
-            write_mask: wgpu::ColorWrites::ALL,
-        })];
-        let pipeline_depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("kagra-shared depth prepass"),
-            layout: Some(&layout3d),
-            vertex: wgpu::VertexState {
-                module: &shader3d,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &vertex_buffers,
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader3d,
-                entry_point: Some("fs_depth"),
-                compilation_options: Default::default(),
-                targets: &depth_color_target,
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        let pipeline_sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("kagra-shared sky pipeline"),
-            layout: Some(&layout3d),
-            vertex: wgpu::VertexState {
-                module: &shader3d,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &vertex_buffers,
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader3d,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &hdr_target,
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        let pipeline_outline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("kagra-shared outline pipeline"),
-            layout: Some(&layout3d),
-            vertex: wgpu::VertexState {
-                module: &shader3d,
-                entry_point: Some("vs_outline"),
-                compilation_options: Default::default(),
-                buffers: &vertex_buffers,
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader3d,
-                entry_point: Some("fs_outline"),
-                compilation_options: Default::default(),
-                targets: &hdr_target,
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: Some(wgpu::Face::Front),
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        // Clear water: fs_main again, but alpha-blended over the
-        // finished opaque frame and depth-tested without writing, so
-        // the bed and banks stay the depth authority. No cull: a
-        // stream plane can be authored either winding.
-        let pipeline_water = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("kagra-shared water pipeline"),
-            layout: Some(&layout3d),
-            vertex: wgpu::VertexState {
-                module: &shader3d,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &vertex_buffers,
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader3d,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &hdr_target,
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-
+        let pipe3d = build_3d_pipelines(&device, &shader3d, &layout3d, frame_format);
+        let pipeline3d = pipe3d.main;
+        let pipeline_nocull = pipe3d.nocull;
+        let pipeline_depth = pipe3d.depth;
+        let pipeline_sky = pipe3d.sky;
+        let pipeline_outline = pipe3d.outline;
+        let pipeline_water = pipe3d.water;
         let raw_target = [Some(wgpu::ColorTargetState {
             format: wgpu::TextureFormat::Rgba16Float,
             blend: None,
@@ -1734,6 +1888,11 @@ impl Renderer {
             env_view,
             env_sampler,
             env_bind,
+            globals_layout,
+            shadow_layout,
+            frame_format,
+            env_cube_state: None,
+            env_cube_depth_bind: None,
             elapsed: 0.0,
             bloom,
             post,
@@ -2269,6 +2428,23 @@ impl Renderer {
         let water_active =
             drew_scene && world.is_some_and(|s| s.water_clear) && draw_is_water.iter().any(|w| *w);
 
+        // E1: a scene carrying a baked cube draws through the cube
+        // pipeline set + cube bind in every pass below; anything else
+        // keeps the strip set exactly as before.
+        let cube = if world.is_some_and(|s| s.env_cube.is_some()) {
+            self.env_cube_state.as_ref()
+        } else {
+            None
+        };
+        let pipe_sky = cube.map_or(&self.pipeline_sky, |c| &c.pipes.sky);
+        let pipe_main = cube.map_or(&self.pipeline3d, |c| &c.pipes.main);
+        let pipe_nocull = cube.map_or(&self.pipeline_nocull, |c| &c.pipes.nocull);
+        let pipe_outline = cube.map_or(&self.pipeline_outline, |c| &c.pipes.outline);
+        let pipe_depth = cube.map_or(&self.pipeline_depth, |c| &c.pipes.depth);
+        let pipe_water = cube.map_or(&self.pipeline_water, |c| &c.pipes.water);
+        let env_bind3 = cube.map_or(&self.env_bind, |c| &c.bind);
+        let has_cube = cube.is_some();
+
         let clear_bytes = world.map(|s| s.clear).unwrap_or(hud.clear);
         let (exposure, tonemap, tonemap_code) = match world {
             Some(scene) => (scene.exposure.max(0.0), scene.tonemap, scene.tonemap_code),
@@ -2410,9 +2586,9 @@ impl Renderer {
                 // Group 3 binding 2 (scene depth) holds the dummy in
                 // `env_bind`; only the water pass reads it, with the
                 // real depth view bound there instead.
-                pass.set_bind_group(3, &self.env_bind, &[]);
+                pass.set_bind_group(3, env_bind3, &[]);
                 // 空を先に。深度を書かないので、このあと地面が上に乗る。
-                pass.set_pipeline(&self.pipeline_sky);
+                pass.set_pipeline(pipe_sky);
                 for (mesh, offset, count, is_sky, _cast) in &draws {
                     if !*is_sky {
                         continue;
@@ -2436,9 +2612,9 @@ impl Renderer {
                     }
                     let m = &self.meshes[*mesh];
                     pass.set_pipeline(if m.double_sided {
-                        &self.pipeline_nocull
+                        pipe_nocull
                     } else {
-                        &self.pipeline3d
+                        pipe_main
                     });
                     pass.set_bind_group(
                         1,
@@ -2452,7 +2628,7 @@ impl Renderer {
                 }
                 // MToon アウトライン: 本体の後にカリング Front で押し出し背面。
                 // outline_width > 0 の Toon メッシュだけ（非 Toon は mtoon3 がゼロ）。
-                pass.set_pipeline(&self.pipeline_outline);
+                pass.set_pipeline(pipe_outline);
                 for (mesh, offset, count, is_sky, _cast) in &draws {
                     if *is_sky {
                         continue;
@@ -2518,10 +2694,10 @@ impl Renderer {
                 multiview_mask: None,
             });
             if !draws.is_empty() {
-                pass.set_pipeline(&self.pipeline_depth);
+                pass.set_pipeline(pipe_depth);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(2, &self.shadow_bind, &[]);
-                pass.set_bind_group(3, &self.env_bind, &[]);
+                pass.set_bind_group(3, env_bind3, &[]);
                 for ((mesh, offset, count, _is_sky, _cast), is_water) in
                     draws.iter().zip(draw_is_water.iter())
                 {
@@ -2550,11 +2726,43 @@ impl Renderer {
         // depth under the surface. Strokes deferred from pass 1 land
         // here, on top of the water.
         if water_active {
+            if has_cube {
+                let stale = match &self.env_cube_depth_bind {
+                    Some((w, h, _)) => *w != self.width || *h != self.height,
+                    None => true,
+                };
+                if stale {
+                    let depth_view = self.post.scene_depth_view().clone();
+                    let c = self
+                        .env_cube_state
+                        .as_ref()
+                        .expect("cube scene implies cube state");
+                    let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("kagra-shared env cube+depth bind"),
+                        layout: &c.bind_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&c.view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&c.sampler),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::TextureView(&depth_view),
+                            },
+                        ],
+                    });
+                    self.env_cube_depth_bind = Some((self.width, self.height, bind));
+                }
+            }
             let stale = match &self.env_depth_bind {
                 Some((w, h, _)) => *w != self.width || *h != self.height,
                 None => true,
             };
-            if stale {
+            if stale && !has_cube {
                 let depth_view = self.post.scene_depth_view().clone();
                 let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("kagra-shared env+depth bind"),
@@ -2610,10 +2818,14 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.pipeline_water);
+            pass.set_pipeline(pipe_water);
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.set_bind_group(2, &self.shadow_bind, &[]);
-            if let Some((_, _, bind)) = &self.env_depth_bind {
+            if has_cube {
+                if let Some((_, _, bind)) = &self.env_cube_depth_bind {
+                    pass.set_bind_group(3, bind, &[]);
+                }
+            } else if let Some((_, _, bind)) = &self.env_depth_bind {
                 pass.set_bind_group(3, bind, &[]);
             }
             for ((mesh, offset, count, _is_sky, _cast), is_water) in
@@ -3093,6 +3305,158 @@ impl Renderer {
         }
     }
 
+    /// E1: build (once per distinct cube) the cube shader pipelines,
+    /// the Cube-view group-3 layout and the uploaded texture. Called
+    /// only for scenes that carry a cube, so other titles never pay
+    /// the compile or the ~2 MB.
+    fn ensure_env_cube(&mut self, cube: &std::sync::Arc<crate::world_doc::EnvCubeData>) {
+        let key = std::sync::Arc::as_ptr(cube) as usize;
+        if self.env_cube_state.as_ref().is_some_and(|s| s.key == key) {
+            return;
+        }
+        let device = &self.device;
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("kagra-shared 3d cube"),
+            source: wgpu::ShaderSource::Wgsl(shader3d_cube_source().into()),
+        });
+        let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("kagra-shared env cube"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::Cube,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                // Binding 2 must mirror the strip layout exactly:
+                // the scene-depth slot is a plain float texture
+                // (textureLoad only), NOT a depth texture — the
+                // shader declares texture_2d<f32> and the dummy is
+                // Rgba8Unorm. (E1 finisher fix: this entry shipped
+                // as Depth, which invalidated every cube bind group
+                // on WebGPU and blacked the frame.)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("kagra-shared 3d cube layout"),
+            bind_group_layouts: &[
+                Some(&self.globals_layout),
+                Some(&self.albedo_layout),
+                Some(&self.shadow_layout),
+                Some(&bind_layout),
+            ],
+            immediate_size: 0,
+        });
+        let pipes = build_3d_pipelines(device, &module, &layout, self.frame_format);
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("kagra-shared env cube"),
+            size: wgpu::Extent3d {
+                width: crate::world_doc::ENV_CUBE_SIZE,
+                height: crate::world_doc::ENV_CUBE_SIZE,
+                depth_or_array_layers: 6,
+            },
+            mip_level_count: crate::world_doc::ENV_CUBE_LEVELS,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (level, bytes) in cube.levels.iter().enumerate() {
+            let size = crate::world_doc::EnvCubeData::level_size(level as u32);
+            let face_bytes = (size * size * 4) as usize;
+            for face in 0..6usize {
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &tex,
+                        mip_level: level as u32,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: face as u32,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &bytes[face * face_bytes..(face + 1) * face_bytes],
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size * 4),
+                        rows_per_image: Some(size),
+                    },
+                    wgpu::Extent3d {
+                        width: size,
+                        height: size,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+        let view = tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("kagra-shared env cube sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let dummy = self
+            ._scene_depth_dummy_tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("kagra-shared env cube bind"),
+            layout: &bind_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&dummy),
+                },
+            ],
+        });
+        self.env_cube_depth_bind = None;
+        self.env_cube_state = Some(CubeEnv {
+            key,
+            pipes,
+            bind_layout,
+            sampler,
+            view,
+            bind,
+        });
+    }
+
     fn upload_globals(
         &mut self,
         scene: &Scene3D,
@@ -3193,9 +3557,18 @@ impl Renderer {
                 scene.hemi_ground[0],
                 scene.hemi_ground[1],
                 scene.hemi_ground[2],
-                if scene.env_pixels.is_some() { 1.0 } else { 0.0 },
+                // 1.0 = a real env map backs the specular (strip or
+                // the E1 cube); 0.0 keeps the SH-only legacy look.
+                if scene.env_pixels.is_some() || scene.env_cube.is_some() {
+                    1.0
+                } else {
+                    0.0
+                },
             ],
         };
+        if let Some(cube) = &scene.env_cube {
+            self.ensure_env_cube(cube);
+        }
         if let Some(px) = &scene.env_pixels {
             if px.len() >= 64 * 64 * 4 {
                 self.queue.write_texture(
@@ -5353,6 +5726,40 @@ mod tests {
     fn shadow_bias_clamp_follows_adapter_support() {
         assert_eq!(clamp_for(true), 0.008);
         assert_eq!(clamp_for(false), 0.0);
+    }
+
+    #[test]
+    fn cube_shader_source_swaps_only_the_env_terms() {
+        let cube = shader3d_cube_source();
+        assert!(
+            cube.contains("var env_tex: texture_cube<f32>;"),
+            "group-3 env texture becomes a cube"
+        );
+        assert!(
+            !cube.contains("var env_tex: texture_2d<f32>;"),
+            "the strip declaration is gone"
+        );
+        assert!(
+            cube.contains("textureSampleLevel(env_tex, env_samp, normalize(safe), 4.0)"),
+            "diffuse reads the roughest prefiltered mip"
+        );
+        assert!(
+            cube.contains("let lod = clamp(rough, 0.0, 1.0) * 4.0;"),
+            "specular roughness drives the mip"
+        );
+        // The strip bodies must not survive into the cube module.
+        assert!(!cube.contains("let sh0 = mix(ground, sky, 0.55);"));
+        assert!(!cube.contains("let v0 = row * 0.25 + local;"));
+        // Everything else is the same shader: the entry points and
+        // the water hook (which calls the env terms) are untouched.
+        for needle in ["fn fs_main(", "fn vs_main(", "fn env_specular("] {
+            assert!(cube.contains(needle), "cube shader keeps {needle}");
+        }
+        let strip = include_str!("shader3d.wgsl");
+        assert!(
+            strip.contains("var env_tex: texture_2d<f32>;"),
+            "the default module stays the strip path"
+        );
     }
 
     #[test]
