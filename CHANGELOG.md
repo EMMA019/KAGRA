@@ -6,7 +6,7 @@
   only requires declared walker slots when the bodies are mounted; the
   alpha vs additive point test samples the whole frame with FXAA off.
 - Packaging defaults to Lumen now that unpublished kit manifests are
-  local-only.
+  local-only. Preview smoke looks for Lumen and Moonlit Swarm, not Box Hop.
 
 - **Diamond Days: talks on event squares, faces on the year's turn.** An event square can be a talk: a player (anyone, a pitcher, a third-year or a first-year) says something and the coach answers with one of two choices, each with its own effect on him or on the club (`choices` and `who` in the happenings JSON; five original talks ship). The talk shows his face big over a speech box. Graduation and new members are two cards with the players' faces.
 

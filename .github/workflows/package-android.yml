@@ -132,7 +132,7 @@ jobs:
 
       # 16 KB ページ（Android 15+ / Pixel 10）と、APK 内の全 .so の DT_NEEDED。
       # llvm-readelf -d と ELF 文字列の両方で、'/' を含む NEEDED があれば落とす。
-      # 対象は dist/android の全 APK（platformer-debug.apk と kagra-dev-debug.apk）。
+      # 対象は dist/android の全 APK（neon_run-debug.apk と kagra-dev-debug.apk）。
       - name: Check 16 KB alignment and DT_NEEDED
         run: |
           set -eu
