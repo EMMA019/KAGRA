@@ -17,7 +17,7 @@ a night street lit by an image-based environment, with soft shadows,
 screen-space ambient occlusion and temporal anti-aliasing, all switched on
 by the kit's data alone:
 
-[Watch: city_action gameplay clip (16 s, MP4)](docs/media/city_gameplay_readme.mp4)
+[Watch: city_action gameplay clip (16 s, MP4)](https://github.com/user-attachments/assets/127a66d9-2804-4f0a-a153-caaf88c60126)
 
 ## Play
 
