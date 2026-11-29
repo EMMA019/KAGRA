@@ -23,7 +23,7 @@ Android／ネイティブに出力します。技術選定は目標からの逆�
 **Moonlit Swarm**（アリーナサバイバー）——公開しているゲームは
 今のところこの 1 本だけです。ブラウザで遊べます:
 
-https://emma019.github.io/KAGRA/moonlit/play.html?game=survivor_arena
+https://emma019.github.io/KAGRA/moonlit/play.html?game=moonlit_demo
 
 ## 開発中
 

@@ -25,7 +25,7 @@ Everything else here is a work in progress.
 **Moonlit Swarm** — an arena survivor, and the only game released so
 far. Play it in the browser:
 
-https://emma019.github.io/KAGRA/moonlit/play.html?game=survivor_arena
+https://emma019.github.io/KAGRA/moonlit/play.html?game=moonlit_demo
 
 ## In development
 
