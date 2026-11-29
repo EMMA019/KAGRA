@@ -15,6 +15,28 @@ fn started() -> SurvivorArena {
     g
 }
 
+/// E1: the doc declares the moonlit cubemap next to the studio strip
+/// (which stays as the fallback), the shipped container parses, and a
+/// resolved cube wins over the strip in the compiled scene.
+#[test]
+fn the_doc_declares_the_moonlit_env_cube() {
+    let mut g = fresh();
+    g.build_doc();
+    let d = g.document();
+    assert_eq!(d.env_cube.as_deref(), Some(ENV_CUBE));
+    assert!(d.env_map.is_some(), "the strip stays as the fallback");
+    assert!(
+        d.baked_env_cube().is_some(),
+        "the shipped KGCUBE01 container parses"
+    );
+    let compiled = d.compile_scene(16.0 / 9.0);
+    assert!(compiled.env_cube.is_some(), "the scene carries the cube");
+    assert!(
+        compiled.env_pixels.is_none(),
+        "a resolved cube suppresses the strip in the scene"
+    );
+}
+
 /// Never moves, takes the first card.
 fn idle(g: &mut SurvivorArena, secs: f32) {
     let mut n = 0;

@@ -1992,6 +1992,10 @@ const HERO_GLBS: [(&str, &str); 5] = [
         "assets/models/kenney/mini-characters/character-male-e.glb",
     ),
 ];
+/// Prefiltered IBL cubemap (E1): Poly Haven `moonlit_golf` (CC0), cmgen-baked
+/// into the engine's KGCUBE01 container (moonlit-pages/pack_env_cube_moonlit.py).
+/// Declared next to the `preset:studio` strip, which stays as the fallback.
+const ENV_CUBE: &str = "assets/textures/survivor_arena/env_cube.kcube";
 /// Kenney Graveyard Kit (CC0): the two foes.
 const GHOST_GLB: &str = "assets/models/kenney/graveyard-kit/character-ghost.glb";
 const ZOMBIE_GLB: &str = "assets/models/kenney/graveyard-kit/character-zombie.glb";

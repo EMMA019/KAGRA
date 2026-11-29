@@ -58,6 +58,7 @@ impl SurvivorArena {
             hemi_sky: Some([0.30, 0.38, 0.62]),
             hemi_ground: Some([0.20, 0.20, 0.30]),
             env_map: Some("preset:studio".into()),
+            env_cube: Some(ENV_CUBE.into()),
             shadow_softness: Some(1.0),
             bloom: Some(0.42),
             bloom_threshold: Some(0.95),

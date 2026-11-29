@@ -63,6 +63,7 @@ def build_preview(
     pack_roots: list[Path] | tuple[Path, ...] = (),
     pack_release: bool = False,
     pack_compress: bool = True,
+    only_slugs: list[str] | tuple[str, ...] = (),
 ) -> dict:
     repo = repo.resolve()
     out = out.resolve()
@@ -72,7 +73,14 @@ def build_preview(
     games = []
     for path in sorted((repo / "games").glob("*.json")):
         manifest = load_manifest(path, repo)
+        if only_slugs and manifest.slug not in only_slugs:
+            continue
         games.append(_stage_one(repo, out, manifest))
+    if only_slugs:
+        staged = {g["slug"] for g in games}
+        missing = [slug for slug in only_slugs if slug not in staged]
+        if missing:
+            raise SystemExit(f"--only: no manifest stages slug(s): {', '.join(missing)}")
     for slug in pack_slugs:
         _apply_pack(
             repo,
@@ -511,6 +519,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pkg", default="kagra-shared/www/pkg")
     parser.add_argument("--require-pkg", action="store_true")
     parser.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        metavar="SLUG",
+        help="stage only this game's manifest (repeatable); the site then carries no other game's data",
+    )
+    parser.add_argument(
         "--pack",
         action="append",
         default=[],
@@ -550,6 +565,7 @@ def main(argv: list[str] | None = None) -> int:
             pack_roots=pack_roots,
             pack_release=args.pack_release,
             pack_compress=not args.pack_store,
+            only_slugs=args.only,
         )
     except ManifestError as exc:
         print(f"manifest: {exc}", file=sys.stderr)
