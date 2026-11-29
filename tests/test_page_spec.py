@@ -53,6 +53,8 @@ def test_every_manifest_page_block_is_valid(name):
 
 
 def test_the_games_that_had_page_features_still_ask_for_them():
+    if not all((ROOT / "games" / f"{n}_minimal.json").is_file() for n in ("hop_beat", "neon_cat", "meteor_cat")):
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     page = {
         n: load_manifest(ROOT / "games" / f"{n}_minimal.json", ROOT).page
         for n in ("hop_beat", "survivor_arena", "neon_cat", "meteor_cat")

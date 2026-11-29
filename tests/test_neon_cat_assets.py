@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from tests.conftest import ROOT
 
 ALLOWED = {"CC0-1.0", "CC-BY-4.0", "CC-BY-3.0"}
@@ -25,6 +27,8 @@ def test_fetch_manifest_is_permissive_and_files_exist():
 
 
 def test_game_manifest_bundles_the_glbs():
+    if not (ROOT / "games/neon_cat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     manifest = json.loads((ROOT / "games/neon_cat_minimal.json").read_text(encoding="utf-8"))
     bundled = set(manifest["bundle_assets"])
     for rel in (

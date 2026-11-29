@@ -19,6 +19,8 @@ D0 = 20751  # 2026-10-25 UTC; the harness clock starts at 05:00 that day
 
 @pytest.fixture(scope="module")
 def cfg():
+    if not (ROOT / "games/hop_beat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     return load_manifest(ROOT / "games/hop_beat_minimal.json", ROOT).meta
 
 
