@@ -174,6 +174,10 @@ def test_pages_and_previews_share_one_tree():
     # workflow runs package_web --build-wasm, which stages it (no workflow change).
     assert "package_web.py --game examples/neon_run_minimal.py --build-wasm" in pages_yml
     assert "--no-latest" not in pages_yml
+    # The durable Moonlit demo tree is rebuilt demo-only and republished
+    # on every master publish, at its own gh-pages dest.
+    assert "--only moonlit_demo" in pages_yml
+    assert "--src dist/moonlit-demo --dest moonlit" in pages_yml
     assert "actions/upload-pages-artifact" not in pages_yml
     preview_yml = (ROOT / ".github/workflows/preview.yml").read_text(encoding="utf-8")
     assert "branches: [master, main]" not in preview_yml
@@ -193,10 +197,46 @@ def test_pages_and_previews_share_one_tree():
 def test_dest_rejects_escape():
     assert pages.safe_dest("") == ""
     assert pages.safe_dest("pr/12") == "pr/12"
+    assert pages.safe_dest("moonlit") == "moonlit"
     with pytest.raises(SystemExit):
         pages.safe_dest("../secrets")
     with pytest.raises(SystemExit):
         pages.safe_dest("pr/12/extra")
+    with pytest.raises(SystemExit):
+        pages.safe_dest("moonlit/extra")
+
+
+def test_preview_only_stages_a_single_game(tmp_path: Path):
+    catalog = preview.build_preview(
+        ROOT, tmp_path / "site", pkg=None, require_pkg=False, only_slugs=["moonlit_demo"]
+    )
+    assert [g["slug"] for g in catalog["games"]] == ["moonlit_demo"]
+    staged = sorted(p.name for p in (tmp_path / "site" / "games").iterdir())
+    assert staged == ["moonlit_demo"]
+    index = (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
+    assert "moonlit_demo" in index
+    assert "city_action" not in index
+
+
+def test_root_publish_keeps_moonlit(tmp_path: Path):
+    work = tmp_path / "gh-pages"
+    (work / "moonlit").mkdir(parents=True)
+    (work / "moonlit" / "play.html").write_text("demo", encoding="utf-8")
+    (work / "index.html").write_text("old", encoding="utf-8")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "index.html").write_text("new", encoding="utf-8")
+    (src / "play.html").write_text("play", encoding="utf-8")
+    pages.apply_tree(work, src, "")
+    assert (work / "moonlit" / "play.html").read_text(encoding="utf-8") == "demo"
+    assert (work / "index.html").read_text(encoding="utf-8") == "new"
+    # A moonlit publish replaces only the demo tree.
+    pages.apply_tree(work, src, "moonlit")
+    assert (work / "moonlit" / "play.html").read_text(encoding="utf-8") == "play"
+    assert (work / "index.html").read_text(encoding="utf-8") == "new"
+    pages.delete_tree(work, "moonlit")
+    assert not (work / "moonlit").exists()
+    assert (work / "index.html").read_text(encoding="utf-8") == "new"
 
 
 def test_dev_shell_is_a_separate_debug_app():
