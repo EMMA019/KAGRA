@@ -116,7 +116,7 @@ inside integrated asset packs.
 | `examples/` | One `--check` stub per kit game |
 | `assets/` | Game assets committed under the ledger (CC0 / original; fonts OFL) + `LEDGER.json` |
 | `tests/` | Python test suite (manifest specs, preview census, page rules) |
-| `docs/` | Guides: [getting started](docs/GETTING_STARTED.md), [making a game](docs/making_a_game.md), [parts](docs/PARTS.md), [publishing](docs/PUBLISHING.md) |
+| `docs/` | Guides: [getting started](docs/GETTING_STARTED.md), [making a game](docs/making_a_game.md), [parts](docs/PARTS.md) |
 
 ## Build & test
 

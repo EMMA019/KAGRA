@@ -34,4 +34,3 @@ cd old/kagra-core && maturin develop --release && cd ../..
   単体 workspace としてビルド）。
 - ルート `pyproject.toml` の pip ビルドは `old/kagra-core/Cargo.toml` を
   参照します（`import kagra` を活かすため）。
-- 分離計画: リポジトリルートの `docs/REORG.ja.md`。
