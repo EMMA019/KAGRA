@@ -21,14 +21,14 @@ on:
       - "kagra-shared/**"
       - "mobile/android/**"
       - "pyproject.toml"
-      - "examples/platformer_minimal.py"
+      - "examples/neon_run_minimal.py"
   pull_request:
     paths: *package_android_paths
   workflow_dispatch:
     inputs:
       game:
         description: "Example or manifest (repo-relative)"
-        default: "examples/platformer_minimal.py"
+        default: "examples/neon_run_minimal.py"
         type: string
       sign_release:
         description: "assembleRelease with keystore secrets (see docs/distribution.md)"
@@ -82,7 +82,7 @@ jobs:
 
       - name: Package the example (debug-signed)
         env:
-          KAGRA_GAME: ${{ github.event_name == 'workflow_dispatch' && inputs.game || 'examples/platformer_minimal.py' }}
+          KAGRA_GAME: ${{ github.event_name == 'workflow_dispatch' && inputs.game || 'examples/neon_run_minimal.py' }}
         run: |
           set -eu
           if [ -z "${ANDROID_HOME:-}" ] && [ -n "${ANDROID_SDK_ROOT:-}" ]; then

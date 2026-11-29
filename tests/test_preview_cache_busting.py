@@ -38,7 +38,7 @@ def test_the_build_is_stamped_everywhere_and_the_assets_are_tagged(tmp_path: Pat
     assert f'content="{build}"' in play
     assert f'./pkg/kagra_shared.js?v={build}' in play
     assert f'./i18n.js?v={build}' in play and f'./portal.js?v={build}' in play
-    bundle = json.loads((site / "games/hop_beat/bundle.json").read_text(encoding="utf-8"))
+    bundle = json.loads((site / "games/neon_run/bundle.json").read_text(encoding="utf-8"))
     assert bundle["build"] == build
     glbs = [f for f in bundle["files"] if f["path"].endswith(".glb")]
     wavs = [f for f in bundle["files"] if f["path"].endswith(".wav")]

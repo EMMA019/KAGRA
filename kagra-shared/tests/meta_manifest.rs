@@ -15,7 +15,10 @@ fn read(rel: &str) -> Value {
 fn setup() -> Option<(Value, Vec<String>, Value)> {
     // hop_beat is an unpublished kit: its manifest is local-only (owner
     // ruling 2026-11-29) and absent from the public tree. Skip there.
-    let manifest_path = format!("{}/../games/hop_beat_minimal.json", env!("CARGO_MANIFEST_DIR"));
+    let manifest_path = format!(
+        "{}/../games/hop_beat_minimal.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
     if !std::path::Path::new(&manifest_path).exists() {
         return None;
     }
@@ -40,7 +43,9 @@ fn layout(game: &Value) -> String {
 
 #[test]
 fn every_catalogue_item_and_modifier_is_a_valid_hop_beat_spec() {
-    let Some((meta, allow, game)) = setup() else { return };
+    let Some((meta, allow, game)) = setup() else {
+        return;
+    };
     assert!(HopSpec::from_value(&game).is_ok());
     let mut seen = 0;
     for item in meta["catalog"].as_array().unwrap() {
@@ -71,7 +76,9 @@ fn every_catalogue_item_and_modifier_is_a_valid_hop_beat_spec() {
 
 #[test]
 fn skins_change_the_look_and_never_the_rules() {
-    let Some((meta, allow, game)) = setup() else { return };
+    let Some((meta, allow, game)) = setup() else {
+        return;
+    };
     let base = layout(&game);
     for item in meta["catalog"].as_array().unwrap() {
         let patched = apply_patch(&game, &item["patch"], &allow);
@@ -92,7 +99,9 @@ fn skins_change_the_look_and_never_the_rules() {
 
 #[test]
 fn the_daily_seed_lays_one_fixed_course_and_other_days_differ() {
-    let Some((meta, allow, game)) = setup() else { return };
+    let Some((meta, allow, game)) = setup() else {
+        return;
+    };
     let mods = meta["modifiers"].as_array().unwrap();
     let day = 20751;
     let build = |d: i64| {
@@ -115,7 +124,9 @@ fn the_daily_seed_lays_one_fixed_course_and_other_days_differ() {
 
 #[test]
 fn every_modifier_is_valid_for_every_day_of_a_year() {
-    let Some((meta, allow, game)) = setup() else { return };
+    let Some((meta, allow, game)) = setup() else {
+        return;
+    };
     let mods = meta["modifiers"].as_array().unwrap();
     let mut used = std::collections::BTreeSet::new();
     for d in 20751..20751 + 366 {
@@ -131,14 +142,18 @@ fn every_modifier_is_valid_for_every_day_of_a_year() {
 
 #[test]
 fn a_patch_outside_the_allow_list_changes_nothing() {
-    let Some((_, allow, game)) = setup() else { return };
+    let Some((_, allow, game)) = setup() else {
+        return;
+    };
     let evil = serde_json::json!({"audio": {"master": 0}, "lives": {"count": 9}});
     assert_eq!(apply_patch(&game, &evil, &allow), game);
 }
 
 #[test]
 fn only_cosmetics_scoring_and_pacing_are_patchable() {
-    let Some((meta, allow, game)) = setup() else { return };
+    let Some((meta, allow, game)) = setup() else {
+        return;
+    };
     // Timing, sound, fairness and the enemy roster are never opened up (BPM stays fixed).
     for a in &allow {
         let top = a.split('.').next().unwrap();

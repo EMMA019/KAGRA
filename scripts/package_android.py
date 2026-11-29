@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """同じ ``--game`` でデバッグ署名の APK を作る。
 
-    python scripts/package_android.py --game examples/platformer_minimal.py
+    python scripts/package_android.py --game examples/neon_run_minimal.py
 
 やること:
 

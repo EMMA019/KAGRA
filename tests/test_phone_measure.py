@@ -189,7 +189,7 @@ def test_preview_site_gets_perf_js_and_a_portal_zip_does_not(tmp_path):
     (pkg / "kagra_shared_bg.wasm").write_bytes(b"\0asm\1\0\0\0" + os.urandom(512))
     zout = tmp_path / "zip"
     assert pp.main(["--pkg", str(pkg), "--out", str(zout), "--keep-tree"]) == 0
-    tree = zout / "neon_cat"
+    tree = zout / "neon_run"
     assert not (tree / "perf.js").exists()
     page = (tree / "index.html").read_text(encoding="utf-8")
     for needle in ("perf.js", "KagraPerf", "kagraPerf", "kagra-devtools"):
