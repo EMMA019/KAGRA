@@ -10,6 +10,8 @@ games already proved, so the second game in a genre is mostly data.
 
 [日本語 README](README.ja.md) · [Getting started](docs/GETTING_STARTED.md) · [Making a game](docs/making_a_game.md) · [Parts catalog](docs/PARTS.md)
 
+**The original showcase** — a VRM character singing and dancing on the engine's first renderer:
+
 https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
 
 **city_action, running on the same engine at its highest quality tier** —

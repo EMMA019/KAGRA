@@ -9,6 +9,8 @@
 
 [English README](README.md) · [Getting started](docs/GETTING_STARTED.md) · [ゲームの作り方](docs/making_a_game.md) · [部品カタログ](docs/PARTS.md)
 
+**元祖ショーケース** — 初代レンダラで VRM キャラクターが歌って踊るデモ:
+
 https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
 
 **同じエンジンで動く city_action、最高品質ティアの描画** —
