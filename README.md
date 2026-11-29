@@ -23,11 +23,6 @@ by the kit's data alone:
 
 Every game runs in the browser — no install:
 
-**Moonlit Swarm — playable demo:**
-https://emma019.github.io/KAGRA/pr/249/play.html?game=survivor_arena
-(the first title built on this engine, playable start to finish in your
-browser; also live on CrazyGames)
-
 Shipped and in-progress titles include **Moonlit Swarm** (arena survivor,
 live on CrazyGames), **Diamond Days** (high-school baseball manager),
 **HOP-BEAT** (one-button rhythm hopper), **Neon Cat** (lane runner),
@@ -140,7 +135,7 @@ KAGRA は、共有部品を組み合わせて小さな 3D ブラウザゲーム�
 ＋ JSON（ワールドとマニフェスト）でできていて、部品は
 `game_core` に宣言的に用意されています。詳しくは
 [日本語 README](README.ja.md) と [ゲームの作り方](docs/making_a_game.md) を
-見てください。遊ぶだけなら、上の Play にある Moonlit Swarm のデモからどうぞ。
+見てください。遊ぶだけなら、Moonlit Swarm が CrazyGames で公開中です。
 
 ## Legacy lines
 

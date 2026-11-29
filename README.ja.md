@@ -21,11 +21,6 @@ https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
 
 全ゲームがブラウザで動きます（インストール不要）:
 
-**Moonlit Swarm — 遊べるデモ:**
-https://emma019.github.io/KAGRA/pr/249/play.html?game=survivor_arena
-（このエンジンで最初に作ったタイトル。ブラウザでそのまま遊べます。
-CrazyGames でも公開中）
-
 公開中・制作中のタイトル: **Moonlit Swarm**（アリーナサバイバー、CrazyGames で
 公開中）、**Diamond Days（白球デイズ）**（高校野球マネージャー）、**HOP-BEAT**
 （1 ボタンリズム）、**Neon Cat**（エンドレスランナー）、**Lantern Watch**（タップ防衛）、
