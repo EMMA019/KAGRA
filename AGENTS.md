@@ -117,8 +117,8 @@ Preview links: `https://emma019.github.io/KAGRA/pr/<n>/play.html?game=<slug>`
 | Manifests | `games/<slug>_minimal.json` (`page`, `platform`, `meta`, `bundle_assets`); six kits park theirs outside `games/` (census — see `docs/PARTS.md`) |
 | Preview build | `bash scripts/build_wasm.sh` (builds the wasm; the preview script only copies it), then `python scripts/build_browser_preview.py --out dist/preview --require-pkg` |
 | Product / portal route | `scripts/make_asset_pack.py` (folds a game into one `assets.pack.zip`) + `scripts/package_portal.py`; portal packages live outside the repo under `~/workspace/portal-pkg-*/` |
-| Design notes per game | `docs/design/`, `docs/runner_kit.md`, `docs/enemy_kit.md`, `docs/meta_core.md` |
-| Publishing | `docs/PUBLISHING.md`, `docs/publishing/` |
+| Design notes per game | `docs/design/`, `docs/enemy_kit.md`, `docs/meta_core.md` |
+| Publishing | `docs/publishing/` |
 | Agent build logs | `docs/agent-runs/` |
 | Roadmap / review | `docs/ROADMAP.ja.md`, `docs/REVIEW.ja.md` (dated snapshots, not current orientation) |
 
