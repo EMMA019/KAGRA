@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
 **https://emma019.github.io/KAGRA/latest/**
 
 **Moonlit Swarm — 遊べるデモ:**
-https://emma019.github.io/KAGRA/pr/000/play.html?game=survivor_arena
+https://emma019.github.io/KAGRA/pr/249/play.html?game=survivor_arena
 （このエンジンで最初に作ったタイトル。ブラウザでそのまま遊べます。
 CrazyGames でも公開中）
 

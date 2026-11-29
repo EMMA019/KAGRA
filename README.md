@@ -26,7 +26,7 @@ Every game runs in the browser — no install:
 **https://emma019.github.io/KAGRA/latest/**
 
 **Moonlit Swarm — playable demo:**
-https://emma019.github.io/KAGRA/pr/000/play.html?game=survivor_arena
+https://emma019.github.io/KAGRA/pr/249/play.html?game=survivor_arena
 (the first title built on this engine, playable start to finish in your
 browser; also live on CrazyGames)
 
