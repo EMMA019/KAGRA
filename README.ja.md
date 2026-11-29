@@ -7,7 +7,7 @@
 使う共有部品（`game_core`）を宣言する **JSON** でできています。新しいゲームは、
 先行ゲームが実証した部品の組み合わせ＋データが中心になります。
 
-[English README](README.md) · [ゲームで遊ぶ](https://emma019.github.io/KAGRA/latest/) · [Getting started](docs/GETTING_STARTED.md) · [ゲームの作り方](docs/making_a_game.md) · [部品カタログ](docs/PARTS.md)
+[English README](README.md) · [Getting started](docs/GETTING_STARTED.md) · [ゲームの作り方](docs/making_a_game.md) · [部品カタログ](docs/PARTS.md)
 
 https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
 
@@ -20,8 +20,6 @@ https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
 ## 遊ぶ
 
 全ゲームがブラウザで動きます（インストール不要）:
-
-**https://emma019.github.io/KAGRA/latest/**
 
 **Moonlit Swarm — 遊べるデモ:**
 https://emma019.github.io/KAGRA/pr/249/play.html?game=survivor_arena

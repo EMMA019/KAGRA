@@ -8,7 +8,7 @@ plus **JSON** that declares its world, its manifest, and which shared parts
 (`game_core`) it composes. New games are assembled from parts that earlier
 games already proved, so the second game in a genre is mostly data.
 
-[日本語 README](README.ja.md) · [Play the games](https://emma019.github.io/KAGRA/latest/) · [Getting started](docs/GETTING_STARTED.md) · [Making a game](docs/making_a_game.md) · [Parts catalog](docs/PARTS.md)
+[日本語 README](README.ja.md) · [Getting started](docs/GETTING_STARTED.md) · [Making a game](docs/making_a_game.md) · [Parts catalog](docs/PARTS.md)
 
 https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
 
@@ -22,8 +22,6 @@ by the kit's data alone:
 ## Play
 
 Every game runs in the browser — no install:
-
-**https://emma019.github.io/KAGRA/latest/**
 
 **Moonlit Swarm — playable demo:**
 https://emma019.github.io/KAGRA/pr/249/play.html?game=survivor_arena
@@ -142,7 +140,7 @@ KAGRA は、共有部品を組み合わせて小さな 3D ブラウザゲーム�
 ＋ JSON（ワールドとマニフェスト）でできていて、部品は
 `game_core` に宣言的に用意されています。詳しくは
 [日本語 README](README.ja.md) と [ゲームの作り方](docs/making_a_game.md) を
-見てください。遊ぶだけなら https://emma019.github.io/KAGRA/latest/ から。
+見てください。遊ぶだけなら、上の Play にある Moonlit Swarm のデモからどうぞ。
 
 ## Legacy lines
 
