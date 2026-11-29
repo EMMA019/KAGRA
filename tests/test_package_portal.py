@@ -27,8 +27,6 @@ def fake_pkg(tmp_path):
 
 
 def build(tmp_path, fake_pkg, *extra):
-    if not (ROOT / "games/neon_cat_minimal.json").is_file():
-        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     out = tmp_path / "out"
     code = pp.main(["--pkg", str(fake_pkg), "--out", str(out), "--keep-tree", *extra])
     return code, out
@@ -38,43 +36,43 @@ def test_zip_layout_and_no_external_requests(tmp_path, fake_pkg, capsys):
     code, out = build(tmp_path, fake_pkg)
     assert code == 0
     zips = list(out.glob("*.zip"))
-    assert [z.name for z in zips] == ["neon_cat_v0.1.0.zip"]
+    assert [z.name for z in zips] == ["survivor_arena_v0.1.0.zip"]
     with zipfile.ZipFile(zips[0]) as zf:
         names = zf.namelist()
     assert names[0] == "index.html"
     assert {"i18n.js", "portal.js", "meta.js", "pkg/kagra_shared.js", "pkg/kagra_shared_bg.wasm",
-            "games/neon_cat/bundle.json", "games/neon_cat/world.json"} <= set(names)
+            "games/survivor_arena/bundle.json", "games/survivor_arena/world.json"} <= set(names)
     assert not any(n.startswith("/") or ".." in n for n in names)
     assert not any(n.endswith(".pyc") for n in names)
-    html = (out / "neon_cat" / "index.html").read_text(encoding="utf-8")
+    html = (out / "survivor_arena" / "index.html").read_text(encoding="utf-8")
     assert 'name="kagra-portal" content="none"' in html
     assert 'data-portal="hide"' not in html          # catalog links are stripped
-    assert pp.broken_paths(out / "neon_cat") == []
-    assert pp.unexpected_urls(out / "neon_cat") == []
+    assert pp.broken_paths(out / "survivor_arena") == []
+    assert pp.unexpected_urls(out / "survivor_arena") == []
     text = capsys.readouterr().out
     assert "raw" in text and "gzip" in text and "initial" in text and "total" in text
 
 
 def test_only_this_games_files(tmp_path, fake_pkg):
     _, out = build(tmp_path, fake_pkg)
-    tree = out / "neon_cat"
-    assert [p.name for p in (tree / "games").iterdir()] == ["neon_cat"]
-    bundle = json.loads((tree / "games/neon_cat/bundle.json").read_text(encoding="utf-8"))
+    tree = out / "survivor_arena"
+    assert [p.name for p in (tree / "games").iterdir()] == ["survivor_arena"]
+    bundle = json.loads((tree / "games/survivor_arena/bundle.json").read_text(encoding="utf-8"))
     assert "platform" in bundle and bundle["platform"]["ads"]["commercial_on"] == ["retry"]
     on_disk = {p.relative_to(tree).as_posix() for p in (tree / "assets").rglob("*") if p.is_file()}
     assert on_disk == {f["url"] for f in bundle["files"] if f["url"].startswith("assets/")}
-    assert not (tree / "games/neon_cat/icon.png").exists()
+    assert not (tree / "games/survivor_arena/icon.png").exists()
 
 
 def test_portal_flag_is_built_in(tmp_path, fake_pkg):
     code, out = build(tmp_path, fake_pkg, "--portal", "crazygames")
     assert code == 0
-    assert (out / "neon_cat_crazygames_v0.1.0.zip").is_file()
-    html = (out / "neon_cat" / "index.html").read_text(encoding="utf-8")
+    assert (out / "survivor_arena_crazygames_v0.1.0.zip").is_file()
+    html = (out / "survivor_arena" / "index.html").read_text(encoding="utf-8")
     assert 'name="kagra-portal" content="crazygames"' in html
     # The SDK address is in portal.js only, never in the page.
     assert "sdk.crazygames.com" not in html
-    assert "sdk.crazygames.com" in (out / "neon_cat" / "portal.js").read_text(encoding="utf-8")
+    assert "sdk.crazygames.com" in (out / "survivor_arena" / "portal.js").read_text(encoding="utf-8")
 
 
 def test_same_input_same_zip(tmp_path, fake_pkg):
@@ -160,13 +158,11 @@ def test_wasm_opt_is_run_when_asked(tmp_path, fake_pkg, capsys):
     tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
     code, out = build(tmp_path, fake_pkg, "--wasm-opt", str(tool))
     assert code == 0
-    assert (out / "neon_cat/pkg/kagra_shared_bg.wasm").stat().st_size == 100
+    assert (out / "survivor_arena/pkg/kagra_shared_bg.wasm").stat().st_size == 100
     assert "wasm-opt -Oz" in capsys.readouterr().out
 
 
 def test_missing_wasm_or_tool_is_a_clear_error(tmp_path, capsys):
-    if not (ROOT / "games/neon_cat_minimal.json").is_file():
-        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     code = pp.main(["--pkg", str(tmp_path / "nope"), "--out", str(tmp_path / "o")])
     assert code == 2 and "wasm package missing" in capsys.readouterr().err
     code = pp.main(["--wasm-opt", "definitely-not-a-tool", "--out", str(tmp_path / "o")])

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build a single-game zip for a free web-game portal (CrazyGames, GameMonetize, ...).
 
-    python scripts/package_portal.py --game neon_cat_minimal --portal crazygames
-    python scripts/package_portal.py --game neon_cat_minimal --wasm-opt   # smaller wasm
+    python scripts/package_portal.py --game survivor_arena_minimal --portal crazygames
+    python scripts/package_portal.py --game survivor_arena_minimal --wasm-opt   # smaller wasm
 
 The zip has ``index.html`` at its root, that game's files only, and relative
 paths throughout, so it runs from any folder or iframe:
@@ -308,7 +308,7 @@ def report(m: dict, zip_path: Path | None, facts: dict, warnings: list[str]) -> 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Build a single-game portal zip")
-    ap.add_argument("--game", default="neon_cat_minimal", help="games/<name>.json stem, or examples/<name>.py")
+    ap.add_argument("--game", default="survivor_arena_minimal", help="games/<name>.json stem, or examples/<name>.py")
     ap.add_argument("--portal", choices=PORTALS, default="none",
                     help="portal built into the page (default none: no SDK is ever requested)")
     ap.add_argument("--pkg", default="kagra-shared/www/pkg", help="wasm-bindgen output folder")
