@@ -15,7 +15,7 @@ https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
 夜の街をイメージベースの環境光で照らし、柔らかい影・SSAO・TAA を、
 キットのデータ宣言だけで有効にしたもの:
 
-[動画: city_action ゲームプレイ（16 秒、MP4）](docs/media/city_gameplay_readme.mp4)
+[動画: city_action ゲームプレイ（16 秒、MP4）](https://github.com/user-attachments/assets/127a66d9-2804-4f0a-a153-caaf88c60126)
 
 ## 遊ぶ
 
