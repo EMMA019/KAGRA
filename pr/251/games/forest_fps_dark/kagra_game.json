@@ -1,0 +1,7 @@
+{
+  "title": "Forest FPS: DARK",
+  "version": "0.1.0",
+  "slug": "forest_fps_dark",
+  "entry": "examples/forest_fps_dark_minimal.py",
+  "world": "kagra-shared/tests/fixtures/forest_fps_dark_world.json"
+}
