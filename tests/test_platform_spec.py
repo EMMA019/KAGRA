@@ -67,6 +67,8 @@ def test_platform_block():
 
 
 def test_neon_cat_manifest_carries_ads():
+    if not (ROOT / "games" / "neon_cat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     m = load_manifest(ROOT / "games" / "neon_cat_minimal.json", ROOT)
     assert m.platform["ads"]["commercial_on"] == ["retry"]
     assert m.platform["ads"]["rewarded"] == []
@@ -78,6 +80,8 @@ def test_manifest_without_platform_is_unchanged():
 
 
 def test_manifest_rejects_bad_platform(tmp_path):
+    if not (ROOT / "games" / "neon_cat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     raw = json.loads((ROOT / "games" / "neon_cat_minimal.json").read_text(encoding="utf-8"))
     raw["platform"] = {"ads": {"commercial_on": ["nope"]}}
     bad = tmp_path / "bad.json"

@@ -12,6 +12,8 @@ dist = load_kagra_submodule("distribute")
 
 
 def test_platformer_manifest_has_required_fields():
+    if not (ROOT / "games/platformer_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     manifest = dist.manifest_for_game(ROOT, "examples/platformer_minimal.py")
     assert manifest.title == "Box Hop"
     assert manifest.version == "0.1.0"
@@ -25,6 +27,10 @@ def test_platformer_manifest_has_required_fields():
 
 
 def test_every_shipped_manifest_loads():
+    if not (ROOT / "games/platformer_minimal.json").is_file():
+        # The >= 19 floor below encodes the local workshop's full kit set;
+        # the public tree ships only the published manifest class.
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     paths = sorted((ROOT / "games").glob("*.json"))
     assert len(paths) >= 19
     for path in paths:
@@ -81,6 +87,8 @@ def test_version_code_and_ico():
 
 
 def test_stage_platformer_keeps_repo_layout(tmp_path: Path):
+    if not (ROOT / "games/platformer_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     manifest = dist.manifest_for_game(ROOT, "examples/platformer_minimal.py")
     rels = dist.stage_game(ROOT, manifest, tmp_path)
     assert "examples/platformer_minimal.py" in rels
@@ -97,6 +105,8 @@ def test_stage_platformer_keeps_repo_layout(tmp_path: Path):
 
 
 def test_android_properties_are_utf8(tmp_path: Path):
+    if not (ROOT / "games/platformer_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     manifest = dist.manifest_for_game(ROOT, "examples/platformer_minimal.py")
     manifest.title = "箱跳び"
     path = tmp_path / "kagra.game.properties"
@@ -109,6 +119,8 @@ def test_android_properties_are_utf8(tmp_path: Path):
 
 
 def test_diamond_days_ships_an_adaptive_icon_and_a_japanese_name(tmp_path: Path):
+    if not (ROOT / "games/diamond_days_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     manifest = dist.manifest_for_game(ROOT, "games/diamond_days_minimal.json")
     assert manifest.title_ja == "白球デイズ"
     assert set(manifest.icon_layers) == {"foreground", "background"}
@@ -135,6 +147,8 @@ def test_diamond_days_ships_an_adaptive_icon_and_a_japanese_name(tmp_path: Path)
 
 
 def test_a_plain_icon_stays_a_drawable_with_the_title(tmp_path: Path):
+    if not (ROOT / "games/platformer_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     manifest = dist.manifest_for_game(ROOT, "examples/platformer_minimal.py")
     icon_ref, label_ref = dist.write_android_res(manifest, ROOT, tmp_path)
     assert (icon_ref, label_ref) == ("@drawable/ic_launcher", "Box Hop")

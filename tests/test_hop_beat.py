@@ -182,6 +182,8 @@ def test_sfx_generator_matches_the_committed_wavs():
 
 
 def test_manifest_is_a_direct_play_game_with_a_revive_slot():
+    if not (ROOT / "games/hop_beat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     m = json.loads((ROOT / "games/hop_beat_minimal.json").read_text(encoding="utf-8"))
     assert m["world"].endswith("hop_beat_world.json")
     assert "assets/audio/hop_beat" in m["bundle_assets"]

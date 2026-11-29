@@ -6,6 +6,8 @@ import json
 import struct
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("hop_models", ROOT / "tools" / "gen_assets" / "hop_models.py")
 assert _spec is not None and _spec.loader is not None
@@ -39,6 +41,8 @@ def test_every_glb_is_valid_and_small():
 
 
 def test_the_glbs_are_in_the_manifest_bundle_and_the_ledger():
+    if not (ROOT / "games" / "hop_beat_minimal.json").is_file():
+        pytest.skip("unpublished kit: its games/ manifest is local-only (owner ruling 2026-11-29)")
     manifest = json.loads((ROOT / "games" / "hop_beat_minimal.json").read_text())
     assert "assets/models/hop_beat" in manifest["bundle_assets"]
     ledger = json.loads((ROOT / "assets" / "LEDGER.json").read_text())
