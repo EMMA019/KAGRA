@@ -2440,6 +2440,35 @@
     "assets/textures/garden_demo/env_vondelpark.png"
    ],
    "verified_how": "Downloaded from dl.polyhaven.org (official file host); Poly Haven's licence is CC0 for all assets (https://polyhaven.com/license). HDR content verified by decoding the file and measuring its sun/hemisphere statistics (see REPORT-G7-GRASS2.md)."
-  }
+  },
+ {
+  "allowed_uses": [
+   "personal",
+   "commercial",
+   "modify",
+   "redistribute-in-game",
+   "redistribute-standalone"
+  ],
+  "attribution_required": false,
+  "attribution_text": null,
+  "author": "Poly Haven",
+  "id": "polyhaven-hdri-moonlit-golf",
+  "license": "cc0",
+  "license_evidence": [],
+  "license_spdx": "CC0-1.0",
+  "license_url": "https://polyhaven.com/license",
+  "name": "Poly Haven HDRI moonlit_golf (survivor_arena env)",
+  "notes": "Poly Haven HDRI 'moonlit_golf' (a moonlit night scene), downloaded as the 2K Radiance .hdr (6,981,963 bytes, md5 cf4fe416b998641cd7cffdacef08ab55) for survivor_arena's IBL cubemap: azimuth roll so the HDRI moon (centroid u 0.5531 / v 0.2710, measured) sits on the kit key light's azimuth (u 0.75; the key light rides at hero + (0, 9, 3))), exponential fold (gain 6.0) into the LDR range the KGCUBE01 container carries, at 2048x1024 (generator: ~/workspace/moonlit-pages/make_env_cube_input.py, on the garden's hdr_tools route). cmgen (Filament v1.81.0, Phase-0 verified) prefiltered it (256px, mips 0..4); packed as KGCUBE01 RGBA8 faces (~/workspace/moonlit-pages/pack_env_cube_moonlit.py; orientation verified numerically against the source equirect: symmetry search mean|err| 0.0098, packed-read validation mean 0.0103 / p95 0.0345). The renderer samples it for specular + diffuse IBL (WorldDoc.env_cube, E1 ported from spike/hakoniwa-pc); the procedural studio strip remains the fallback. The .hdr itself is not committed.",
+  "obtained": "2026-11-29",
+  "paths": [
+   "assets/textures/survivor_arena/env_cube.kcube"
+  ],
+  "receipt_ref": null,
+  "redistributable_in_public_repo": true,
+  "source": "polyhaven",
+  "url": "https://polyhaven.com/a/moonlit_golf",
+  "verified": "checked",
+  "verified_how": "Downloaded from dl.polyhaven.org (official file host); byte size and md5 match the Poly Haven files API listing; Radiance header + full decode verified with the numpy reader; Poly Haven's licence is CC0 for all assets (https://polyhaven.com/license)."
+ }
  ]
 }
