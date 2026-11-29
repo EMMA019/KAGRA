@@ -1,9 +1,0 @@
-{
-  "title": "Studio Chess",
-  "icon": "assets/icons/game_placeholder.png",
-  "version": "0.1.0",
-  "entry": "examples/chess_minimal.py",
-  "bundle_assets": [
-    "assets/library/polyhaven/props/chess_set"
-  ]
-}
