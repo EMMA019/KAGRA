@@ -6494,6 +6494,12 @@ mod tests {
             bloom: Some(0.0),
             tonemap: Some(false),
             exposure: Some(1.0),
+            // FXAA is on when omitted. These shots sample a few pixels of a
+            // soft disc; the filter on lavapipe can wash the core down to
+            // noise, so the blend test would fail for the AA, not the blend.
+            fxaa: Some(false),
+            taa: Some(false),
+            vignette: Some(0.0),
             ..Default::default()
         };
         doc.cameras.push(crate::world_doc::WorldCamera {
@@ -6586,9 +6592,13 @@ mod tests {
             let mut doc = fx_test_doc();
             doc.points.push(crate::strokes::PointCloud {
                 id: "smoke".into(),
-                positions: vec![[0.0, 0.45, 0.0]],
+                // On the look-at so the opaque core is in the frame, not a
+                // few pixels above it where a tight window can miss. Mid
+                // grey: darker than the field (alpha occludes) and still
+                // bright enough that additive adds light.
+                positions: vec![[0.0, 0.0, 0.0]],
                 color: [90, 90, 90, 255],
-                size: 0.5,
+                size: 0.8,
                 blend,
                 ..crate::strokes::PointCloud::default()
             });
@@ -6600,19 +6610,21 @@ mod tests {
         let alpha = renderer
             .render_world_doc(&smoke_doc(crate::strokes::PointBlend::Alpha))
             .expect("alpha");
-        // Same dark sprite, two outcomes inside the sprite's window: alpha
-        // pulls the bright field DOWN toward the smoke colour somewhere,
-        // additive pushes it UP somewhere. (Compared per-pixel against the
-        // bare frame, so the sky's own gradient cannot fake either.)
+        write_shot("fx-alpha.png", 160, 90, &alpha);
+        write_shot("fx-additive.png", 160, 90, &add);
+        // Same dark sprite, two outcomes: alpha pulls the bright field DOWN
+        // toward the smoke colour somewhere, additive pushes it UP somewhere.
+        // Compared per-pixel against the bare frame, so the sky's own
+        // gradient cannot fake either. The whole frame is searched because a
+        // software adapter can land the billboard a few pixels off centre.
         let extreme = |img: &[u8], want_dark: bool| -> i32 {
             let mut best = 0i32;
-            for y in 15..75u32 {
-                for x in 50..110u32 {
-                    let a = pixel_of(img, 160, x, y)[0] as i32;
-                    let b = pixel_of(&bare, 160, x, y)[0] as i32;
-                    let dev = if want_dark { b - a } else { a - b };
-                    best = best.max(dev);
-                }
+            let n = (img.len() / 4).min(bare.len() / 4);
+            for i in 0..n {
+                let a = img[i * 4] as i32;
+                let b = bare[i * 4] as i32;
+                let dev = if want_dark { b - a } else { a - b };
+                best = best.max(dev);
             }
             best
         };

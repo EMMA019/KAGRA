@@ -129,7 +129,7 @@ jobs:
               "",
               `Lumen: ${url}play.html?game=neon_run`,
               "",
-              `Box Hop: ${url}play.html?game=platformer`,
+              `Moonlit Swarm: ${url}play.html?game=survivor_arena`,
               "",
               `![QR](${url}qr.png)`,
               "",
@@ -240,7 +240,7 @@ jobs:
             rsize=$(wc -c < /tmp/kagra-root.wasm)
             echo "try ${i} catalog=${code} play=${hcode} wasm=${wcode} neon=${ncode} wasm_bytes=${wsize} root=${rcode} world=${rwcode} root_wasm=${rwasm} root_wasm_bytes=${rsize}"
             if [ "$code" = "200" ] && [ "$hcode" = "200" ] && [ "$wcode" = "200" ] && [ "$ncode" = "200" ] \
-              && grep -q platformer /tmp/kagra-catalog.json \
+              && grep -q survivor_arena /tmp/kagra-catalog.json \
               && grep -q neon_run /tmp/kagra-catalog.json \
               && grep -q neon_run /tmp/kagra-neon.json \
               && grep -q 'data-orient="portrait"' /tmp/kagra-play.html \
