@@ -1,0 +1,15 @@
+{
+  "games": [
+    {
+      "slug": "moonlit_demo",
+      "title": "Moonlit Swarm (Demo)",
+      "version": "0.1.0",
+      "browser": true,
+      "genre": "survivor_arena",
+      "entry": "examples/moonlit_demo_minimal.py",
+      "world": "kagra-shared/tests/fixtures/moonlit_demo_world.json",
+      "href": "play.html?game=moonlit_demo",
+      "icon": "games/moonlit_demo/icon.png"
+    }
+  ]
+}
