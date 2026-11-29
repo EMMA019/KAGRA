@@ -11,15 +11,15 @@ Android / Windows) runs every game; a game is a **kit** (one Rust file implement
 `KitHost`) plus **JSON** (its world and its manifest). Every PR gets a phone preview link.
 The owner plays it on a phone and says what feels wrong; agents build, verify and ship.
 
-The games today (18 kits in `kit_host::KITS`): Moonlit Swarm (survivor arena, shipped on
+The games today (19 entries in `kit_host::KITS`): Moonlit Swarm (survivor arena, shipped on
 CrazyGames), HOP-BEAT (rhythm hop), Neon Cat (lane runner), Neon Run / Lumen (3D flyer),
 Lantern Watch (tap defense), Crate Tower (one-button stacker), Station Escape (side-on
 platformer), Moonlit Tactics (tactics, in progress), Diamond Days (baseball manager, in
 progress), city_action / Fallen Streets (top-down action RPG), Creature Tamer (raising sim),
 forest_fps and forest_fps_dark (forest FPS, bright / photoreal-night), forest_obby (3D
-platformer), Engine Lab (a playground for the shared parts), Synty Cast (cast demo) and
-Garden Demo (renderer showcase, in-flight WIP). Starter (`kagra-shared/src/starter.rs`) is
-the template. One hybrid: Dusk Horde (`world_survivor.rs`) runs inside WorldPlay rather
+platformer), Engine Lab (a playground for the shared parts), Synty Cast (cast demo),
+Garden Demo (renderer showcase, in-flight WIP) and Sky Vista (scenic flight). Starter
+(`kagra-shared/src/starter.rs`) is the template. One hybrid: Dusk Horde (`world_survivor.rs`) runs inside WorldPlay rather
 than as a KITS entry. Six kits (Creature Tamer, both forest FPS kits, forest_obby,
 Synty Cast, Garden Demo) keep their manifests parked outside `games/` to stay under the
 preview census — see `docs/PARTS.md`.
@@ -30,8 +30,10 @@ preview census — see `docs/PARTS.md`.
    then change the parts marked `GAME:`. The walk-through, the parts to reuse and the ship
    checklist are in [`docs/making_a_game.md`](docs/making_a_game.md). Do not add a genre to
    `WorldPlay` or game branches to `play.html`.
-2. **Reuse the shared parts before writing new ones** (`game_core::{stick, motion, view, platform, grid, tween, progress, floats, dialogue, items,
-   physics2d, anim, swarm, enemies, lives, missions, juice, portrait, chibi, chibi3d}`, `hud_kit` (cards, buttons), `hud_art` (a design stage,
+2. **Reuse the shared parts before writing new ones** (`game_core::{stick, motion, view, platform, platform3d, grid, tween, progress, floats,
+   dialogue, items, physics2d, anim, swarm, enemies, lives, missions, mission_cycle, juice,
+   portrait, chibi, chibi3d, boss, camera_rig, collide, combat, companion, feel, fx, meta,
+   pickup, raising, result, run, upgrades}`, `hud_kit` (cards, buttons), `hud_art` (a design stage,
    illustrated panels, glossy buttons, ribbons, chips, bubbles, confetti, light rays, PNG pictures and nine-slice frames via `image2d`),
    `vector` (fills, strokes, gradients, glows, clipping),
    rounded `Quad`s, `TextFace::Display`; in 3D, `toon` props for cel shading with an outline
@@ -107,8 +109,8 @@ Preview links: `https://emma019.github.io/KAGRA/pr/<n>/play.html?game=<slug>`
 
 | What | Where |
 |---|---|
-| Kits (games) | `kagra-shared/src/{starter,survivor_arena,city_action,creature_tamer,forest_fps,forest_fps_dark,forest_obby,diamond_days,hop_beat,neon_cat,neon_run,lantern_watch,crate_tower,station_escape,moonlit_tactics,engine_lab,synty_cast,garden_demo}.rs` (18), registry `kit_host.rs` (`KITS`); Dusk Horde is `world_survivor.rs` on WorldPlay |
-| Shared game parts | `kagra-shared/src/game_core/` (34 modules; catalog `docs/PARTS.md`), `hud_kit.rs`, `hud_art.rs` |
+| Kits (games) | `kagra-shared/src/{starter,survivor_arena,city_action,creature_tamer,forest_fps,forest_fps_dark,forest_obby,diamond_days,hop_beat,neon_cat,neon_run,lantern_watch,crate_tower,station_escape,moonlit_tactics,engine_lab,synty_cast,garden_demo,sky_vista}.rs` (19), registry `kit_host.rs` (`KITS`); Dusk Horde is `world_survivor.rs` on WorldPlay |
+| Shared game parts | `kagra-shared/src/game_core/` (35 modules; catalog `docs/PARTS.md`), `hud_kit.rs`, `hud_art.rs` |
 | Renderer (wgpu 30; WebGPU, WebGL2, native) | `kagra-shared/src/render/` (2D: rounded quads, glyph atlas); quality tiers `kagra-shared/src/quality.rs` + `quality_tiers.json` |
 | Fonts | `kagra-shared/src/font.rs` (Public Sans, Zen Maru Gothic, Cinzel; PixelMplus off wasm) |
 | Browser page | `scripts/preview_site/` (`play.html`, `quality.js`, `meta.js`, `portal.js`, `perf.js`) |
