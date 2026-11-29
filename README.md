@@ -8,15 +8,20 @@ plus **JSON** that declares its world, its manifest, and which shared parts
 (`game_core`) it composes. New games are assembled from parts that earlier
 games already proved, so the second game in a genre is mostly data.
 
-[日本語 README](README.ja.md) · [Play the games](https://emma019.github.io/KAGRA/latest/) · [Getting started](docs/GETTING_STARTED.md) · [Making a game](docs/making_a_game.md) · [Parts catalog](docs/PARTS.md)
+[日本語 README](README.ja.md) · [Getting started](docs/GETTING_STARTED.md) · [Making a game](docs/making_a_game.md) · [Parts catalog](docs/PARTS.md)
 
 https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
+
+**city_action, running on the same engine at its highest quality tier** —
+a night street lit by an image-based environment, with soft shadows,
+screen-space ambient occlusion and temporal anti-aliasing, all switched on
+by the kit's data alone:
+
+[Watch: city_action gameplay clip (16 s, MP4)](https://github.com/user-attachments/assets/127a66d9-2804-4f0a-a153-caaf88c60126)
 
 ## Play
 
 Every game runs in the browser — no install:
-
-**https://emma019.github.io/KAGRA/latest/**
 
 Shipped and in-progress titles include **Moonlit Swarm** (arena survivor,
 live on CrazyGames), **Diamond Days** (high-school baseball manager),
@@ -130,7 +135,7 @@ KAGRA は、共有部品を組み合わせて小さな 3D ブラウザゲーム�
 ＋ JSON（ワールドとマニフェスト）でできていて、部品は
 `game_core` に宣言的に用意されています。詳しくは
 [日本語 README](README.ja.md) と [ゲームの作り方](docs/making_a_game.md) を
-見てください。遊ぶだけなら https://emma019.github.io/KAGRA/latest/ から。
+見てください。遊ぶだけなら、Moonlit Swarm が CrazyGames で公開中です。
 
 ## Legacy lines
 

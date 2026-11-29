@@ -7,15 +7,19 @@
 使う共有部品（`game_core`）を宣言する **JSON** でできています。新しいゲームは、
 先行ゲームが実証した部品の組み合わせ＋データが中心になります。
 
-[English README](README.md) · [ゲームで遊ぶ](https://emma019.github.io/KAGRA/latest/) · [Getting started](docs/GETTING_STARTED.md) · [ゲームの作り方](docs/making_a_game.md) · [部品カタログ](docs/PARTS.md)
+[English README](README.md) · [Getting started](docs/GETTING_STARTED.md) · [ゲームの作り方](docs/making_a_game.md) · [部品カタログ](docs/PARTS.md)
 
 https://github.com/user-attachments/assets/1a1af44d-d6cc-4ea4-a05d-6f8ad6c193c2
+
+**同じエンジンで動く city_action、最高品質ティアの描画** —
+夜の街をイメージベースの環境光で照らし、柔らかい影・SSAO・TAA を、
+キットのデータ宣言だけで有効にしたもの:
+
+[動画: city_action ゲームプレイ（16 秒、MP4）](https://github.com/user-attachments/assets/127a66d9-2804-4f0a-a153-caaf88c60126)
 
 ## 遊ぶ
 
 全ゲームがブラウザで動きます（インストール不要）:
-
-**https://emma019.github.io/KAGRA/latest/**
 
 公開中・制作中のタイトル: **Moonlit Swarm**（アリーナサバイバー、CrazyGames で
 公開中）、**Diamond Days（白球デイズ）**（高校野球マネージャー）、**HOP-BEAT**
