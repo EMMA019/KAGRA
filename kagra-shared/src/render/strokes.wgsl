@@ -77,7 +77,7 @@ fn point_color(input: PointOut) -> vec4<f32> {
     var a: f32;
     var tex_rgb = vec3<f32>(1.0);
     if (input.misc.y > 0.5) {
-        let tex = textureSample(atlas_tex, atlas_smp, input.uv);
+        let tex = textureSampleLevel(atlas_tex, atlas_smp, input.uv, 0.0);
         a = input.color.a * tex.a;
         tex_rgb = tex.rgb;
     } else {
