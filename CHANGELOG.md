@@ -3,9 +3,11 @@
 ## Unreleased
 
 - Packaging CI follows the unpublished-kit ruling: portal default and
-  Android/Windows package jobs use Moonlit Swarm (``survivor_arena``),
-  not Neon Cat / platformer. Preview cache-busting reads the published
-  Swarm bundle. ``cargo fmt`` on ``meta_manifest.rs``.
+  the Android package job use Moonlit Swarm (``survivor_arena``). The
+  Windows zip still freezes a Python ``__main__``, so it packages Lumen
+  (``neon_run``) rather than Swarm's check-only entry. Preview
+  cache-busting reads the published Swarm bundle. ``cargo fmt`` on
+  ``meta_manifest.rs``.
 
 - **Diamond Days: talks on event squares, faces on the year's turn.** An event square can be a talk: a player (anyone, a pitcher, a third-year or a first-year) says something and the coach answers with one of two choices, each with its own effect on him or on the club (`choices` and `who` in the happenings JSON; five original talks ship). The talk shows his face big over a speech box. Graduation and new members are two cards with the players' faces.
 

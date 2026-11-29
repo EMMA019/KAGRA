@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ジャンル例を Windows 用のフォルダ / zip（.exe 入り）にする。
 
-    python scripts/package_windows.py --game examples/survivor_arena_minimal.py
+    python scripts/package_windows.py --game examples/neon_run_minimal.py
 
 Windows では PyInstaller の onedir を作り、zip を ``dist/windows/`` に出す。
 それ以外の OS は ``--stage-only`` でツリーだけ確認できる。exe 自体は

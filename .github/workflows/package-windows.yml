@@ -17,12 +17,12 @@ on:
       - "kagra-shared/**"
       - "pyproject.toml"
       - ".cargo/config.toml"
-      - "examples/survivor_arena_minimal.py"
+      - "examples/neon_run_minimal.py"
   workflow_dispatch:
     inputs:
       game:
         description: "Example or manifest (repo-relative)"
-        default: "examples/survivor_arena_minimal.py"
+        default: "examples/neon_run_minimal.py"
         type: string
 
 jobs:
@@ -54,7 +54,7 @@ jobs:
       - name: Package the example
         shell: bash
         env:
-          KAGRA_GAME: ${{ github.event_name == 'workflow_dispatch' && inputs.game || 'examples/survivor_arena_minimal.py' }}
+          KAGRA_GAME: ${{ github.event_name == 'workflow_dispatch' && inputs.game || 'examples/neon_run_minimal.py' }}
         run: python scripts/package_windows.py --game "$KAGRA_GAME" --out dist/windows
 
       - name: Upload zip
